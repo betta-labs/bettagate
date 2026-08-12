@@ -47,9 +47,30 @@ func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeAnth
 
 // --- Anthropic request/response types ---
 
+type anthropicContentPart struct {
+	Type   string            `json:"type"`
+	Text   string            `json:"text,omitempty"`
+	Source *anthropicImageSource `json:"source,omitempty"`
+	ID     string            `json:"id,omitempty"`
+	Name   string            `json:"name,omitempty"`
+	Input  any               `json:"input,omitempty"`
+}
+
+type anthropicImageSource struct {
+	Type      string `json:"type"`       // "base64"
+	MediaType string `json:"media_type"` // "image/png", "image/jpeg"
+	Data      string `json:"data"`
+}
+
+type anthropicTool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	InputSchema map[string]any `json:"input_schema"`
+}
+
 type anthropicMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string                 `json:"role"`
+	Content []anthropicContentPart `json:"content"`
 }
 
 type anthropicRequest struct {
@@ -57,12 +78,8 @@ type anthropicRequest struct {
 	Messages  []anthropicMessage `json:"messages"`
 	MaxTokens int                `json:"max_tokens"`
 	System    string             `json:"system,omitempty"`
+	Tools     []anthropicTool    `json:"tools,omitempty"`
 	Stream    bool               `json:"stream,omitempty"`
-}
-
-type anthropicContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
 }
 
 type anthropicUsage struct {
@@ -71,11 +88,11 @@ type anthropicUsage struct {
 }
 
 type anthropicResponse struct {
-	ID      string             `json:"id"`
-	Model   string             `json:"model"`
-	Content []anthropicContent `json:"content"`
-	Usage   anthropicUsage     `json:"usage"`
-	Error   *anthropicError    `json:"error,omitempty"`
+	ID      string                 `json:"id"`
+	Model   string                 `json:"model"`
+	Content []anthropicContentPart `json:"content"`
+	Usage   anthropicUsage         `json:"usage"`
+	Error   *anthropicError        `json:"error,omitempty"`
 }
 
 type anthropicError struct {
@@ -83,8 +100,6 @@ type anthropicError struct {
 	Message string `json:"message"`
 }
 
-// transformRequest converts a provider.ChatRequest to the Anthropic Messages API format.
-// Extracts system messages into the top-level "system" field.
 func transformRequest(req *provider.ChatRequest) anthropicRequest {
 	model := req.UpstreamModel
 	if model == "" {
@@ -98,11 +113,64 @@ func transformRequest(req *provider.ChatRequest) anthropicRequest {
 
 	var system string
 	var msgs []anthropicMessage
+
 	for _, m := range req.Messages {
 		if m.Role == "system" {
 			system = m.Content
-		} else {
-			msgs = append(msgs, anthropicMessage{Role: m.Role, Content: m.Content})
+			continue
+		}
+
+		var parts []anthropicContentPart
+
+		// Process Vision Parts if available
+		if len(m.Parts) > 0 {
+			for _, p := range m.Parts {
+				if p.Type == "text" && p.Text != "" {
+					parts = append(parts, anthropicContentPart{Type: "text", Text: p.Text})
+				} else if p.Type == "image_url" && p.ImageURL != nil {
+					url := p.ImageURL.URL
+					if strings.HasPrefix(url, "data:") {
+						// Format: data:image/png;base64,iVBORw...
+						idx := strings.Index(url, ";base64,")
+						if idx > 0 {
+							mediaType := strings.TrimPrefix(url[:idx], "data:")
+							base64Data := url[idx+8:]
+							parts = append(parts, anthropicContentPart{
+								Type: "image",
+								Source: &anthropicImageSource{
+									Type:      "base64",
+									MediaType: mediaType,
+									Data:      base64Data,
+								},
+							})
+						}
+					}
+				}
+			}
+		}
+
+		if len(parts) == 0 && m.Content != "" {
+			parts = append(parts, anthropicContentPart{Type: "text", Text: m.Content})
+		}
+
+		msgs = append(msgs, anthropicMessage{
+			Role:    m.Role,
+			Content: parts,
+		})
+	}
+
+	var anthTools []anthropicTool
+	for _, t := range req.Tools {
+		if t.Type == "function" {
+			params := t.Function.Parameters
+			if params == nil {
+				params = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			anthTools = append(anthTools, anthropicTool{
+				Name:        t.Function.Name,
+				Description: t.Function.Description,
+				InputSchema: params,
+			})
 		}
 	}
 
@@ -111,6 +179,7 @@ func transformRequest(req *provider.ChatRequest) anthropicRequest {
 		Messages:  msgs,
 		MaxTokens: maxTokens,
 		System:    system,
+		Tools:     anthTools,
 		Stream:    req.Stream,
 	}
 }
@@ -163,8 +232,22 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 	}
 
 	text := ""
-	if len(anthResp.Content) > 0 {
-		text = anthResp.Content[0].Text
+	var toolCalls []provider.ToolCall
+
+	for _, block := range anthResp.Content {
+		if block.Type == "text" {
+			text += block.Text
+		} else if block.Type == "tool_use" {
+			argsBytes, _ := json.Marshal(block.Input)
+			toolCalls = append(toolCalls, provider.ToolCall{
+				ID:   block.ID,
+				Type: "function",
+				Function: provider.FunctionCall{
+					Name:      block.Name,
+					Arguments: string(argsBytes),
+				},
+			})
+		}
 	}
 
 	return &provider.ChatResponse{
@@ -172,8 +255,12 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 		Model: anthResp.Model,
 		Choices: []provider.Choice{
 			{
-				Index:        0,
-				Message:      provider.ChatMessage{Role: "assistant", Content: text},
+				Index: 0,
+				Message: provider.ChatMessage{
+					Role:      "assistant",
+					Content:   text,
+					ToolCalls: toolCalls,
+				},
 				FinishReason: "stop",
 			},
 		},
@@ -185,8 +272,6 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 	}, nil
 }
 
-// ChatStream implements streaming via Anthropic's SSE stream.
-// Events are converted to provider.StreamEvent and sent on the returned channel.
 func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-chan provider.StreamEvent, error) {
 	anthReq := transformRequest(req)
 	anthReq.Stream = true
@@ -316,5 +401,4 @@ func marshalJSON(v any) *bytes.Reader {
 // ensure compile-time interface compliance
 var _ provider.Provider = (*Client)(nil)
 
-// Keep for testing purposes — zero sleep passthrough
 var _ = time.Second

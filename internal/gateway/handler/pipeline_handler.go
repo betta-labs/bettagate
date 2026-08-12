@@ -69,20 +69,8 @@ func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Req
 		RequestID: reqID,
 	}
 
-	msgs := make([]provider.ChatMessage, len(body.Messages))
-	for i, m := range body.Messages {
-		msgs[i] = provider.ChatMessage{Role: m.Role, Content: m.Content}
-	}
-
-	preq := &provider.ChatRequest{
-		Model:       body.Model,
-		Messages:    msgs,
-		Temperature: body.Temperature,
-		MaxTokens:   body.MaxTokens,
-		Stream:      body.Stream,
-	}
-
-	if body.Stream {
+	preq := body.toProviderRequest()
+	if preq.Stream {
 		h.pipelineStream(w, r, pCtx, preq, body.Model, reqID, start)
 		return
 	}
@@ -96,9 +84,16 @@ func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Req
 
 	var choices []map[string]any
 	for _, c := range resp.Choices {
+		msg := map[string]any{"role": c.Message.Role, "content": c.Message.Content}
+		if len(c.Message.ToolCalls) > 0 {
+			msg["tool_calls"] = c.Message.ToolCalls
+		}
+		if c.Message.ReasoningContent != "" {
+			msg["reasoning_content"] = c.Message.ReasoningContent
+		}
 		choices = append(choices, map[string]any{
 			"index":         c.Index,
-			"message":       map[string]any{"role": c.Message.Role, "content": c.Message.Content},
+			"message":       msg,
 			"finish_reason": c.FinishReason,
 		})
 	}
@@ -176,21 +171,42 @@ func (h *PipelineChatHandler) pipelineStream(
 			continue
 		}
 
-		if ev.Content != "" {
-			writeSSE(map[string]any{
-				"id":      id,
-				"object":  "chat.completion.chunk",
-				"created": time.Now().Unix(),
-				"model":   model,
-				"choices": []map[string]any{
-					{
-						"index":         0,
-						"delta":         map[string]any{"content": ev.Content},
-						"finish_reason": nil,
-					},
-				},
-			})
+		// Build a delta payload from normalized event fields. Only include
+		// non-empty fields so we don't emit empty deltas that confuse clients.
+		delta := map[string]any{}
+		if ev.Role != "" {
+			delta["role"] = ev.Role
 		}
+		if ev.Content != "" {
+			delta["content"] = ev.Content
+		}
+		if ev.ReasoningContent != "" {
+			delta["reasoning_content"] = ev.ReasoningContent
+		}
+		if len(ev.ToolCalls) > 0 {
+			delta["tool_calls"] = ev.ToolCalls
+		}
+
+		if len(delta) == 0 && ev.FinishReason == "" {
+			continue
+		}
+
+		choice := map[string]any{
+			"index":         0,
+			"delta":         delta,
+			"finish_reason": nil,
+		}
+		if ev.FinishReason != "" {
+			choice["finish_reason"] = ev.FinishReason
+		}
+
+		writeSSE(map[string]any{
+			"id":      id,
+			"object":  "chat.completion.chunk",
+			"created": time.Now().Unix(),
+			"model":   model,
+			"choices": []map[string]any{choice},
+		})
 	}
 
 	_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")

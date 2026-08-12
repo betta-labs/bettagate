@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -244,8 +245,20 @@ func New(cfg *config.Config) (*App, error) {
 	dataRouter.Post("/v1/chat/completions", chatHandler.ChatCompletions)
 	dataRouter.Post("/v1/embeddings", chatHandler.Embeddings)
 	dataRouter.Get("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		orgID := gwMiddleware.OrgIDFromContext(r.Context())
+		if orgID == "" {
+			orgID = "*"
+		}
+		// Org-specific rules take precedence; merge with global wildcard rules.
+		models := resolver.ListMatchModels(orgID)
+		if models == nil {
+			models = []routing.ModelAlias{}
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data":   models,
+		})
 	})
 
 	// --- Admin Control Plane Router (:8081) ---
@@ -281,7 +294,25 @@ func New(cfg *config.Config) (*App, error) {
 
 	ssoH := serverHandler.NewSSOHandler(userRepo, cfg.Security.MasterSecret)
 
+	// --- Control-plane admin auth (AGENTS.md §2.5: Security Is a Feature) ---
+	// Management routes (providers, api-keys, routing, models, guardrails,
+	// webhooks, usage) require either a valid SSO session cookie (web dashboard)
+	// or an Authorization: Bearer <BG_ADMIN_TOKEN> (CLI / automation).
+	// Public SSO routes (login/callback/providers/me/logout) stay open.
+	adminToken := os.Getenv("BG_ADMIN_TOKEN")
+	devBypass := cfg.App.Env == "development" && adminToken == ""
+	if devBypass {
+		log.Warn("admin API auth bypass is ENABLED (development mode, no BG_ADMIN_TOKEN set) — do NOT use in production",
+			logger.String("env", cfg.App.Env))
+	}
+	adminAuth := gwMiddleware.AdminAuthMiddleware(gwMiddleware.AdminAuthConfig{
+		MasterSecret: cfg.Security.MasterSecret,
+		AdminToken:   adminToken,
+		DevBypass:    devBypass,
+	})
+
 	adminRouter.Route("/api/v1", func(r chi.Router) {
+		// Public auth routes — no auth required.
 		r.Get("/auth/providers", ssoH.ListProviders)
 		r.Get("/auth/login/{provider}", ssoH.Login)
 		r.Get("/auth/callback/{provider}", ssoH.Callback)
@@ -296,39 +327,43 @@ func New(cfg *config.Config) (*App, error) {
 			modelH := serverHandler.NewModelHandler(modelRepo)
 
 			guardrailH := serverHandler.NewGuardrailHandler(guardrailRepo, dataPipeline.GuardEngine())
-
-			r.Post("/providers", providerH.Create)
-			r.Get("/providers", providerH.List)
-			r.Put("/providers/{id}", providerH.Update)
-			r.Delete("/providers/{id}", providerH.Delete)
-
-			r.Post("/api-keys", apikeyH.Create)
-			r.Get("/api-keys", apikeyH.List)
-			r.Delete("/api-keys", apikeyH.Revoke)
-			r.Post("/api-keys/revoke", apikeyH.Revoke)
-
-			r.Post("/routing/rules", routingH.Create)
-			r.Get("/routing/rules", routingH.List)
-			r.Get("/routing/rules/{id}", routingH.GetByID)
-			r.Delete("/routing/rules/{id}", routingH.Delete)
-
-			r.Post("/models", modelH.Create)
-			r.Get("/models", modelH.List)
-			r.Delete("/models/{id}", modelH.Delete)
-
 			webhookH := serverHandler.NewWebhookHandler(webhookRepo, webhookDispatcher)
 
-			r.Post("/guardrails", guardrailH.Create)
-			r.Get("/guardrails", guardrailH.List)
-			r.Delete("/guardrails/{id}", guardrailH.Delete)
+			// Protected management routes.
+			r.Group(func(r chi.Router) {
+				r.Use(adminAuth)
 
-			r.Post("/webhooks", webhookH.Create)
-			r.Get("/webhooks", webhookH.List)
-			r.Delete("/webhooks/{id}", webhookH.Delete)
-			r.Post("/webhooks/test", webhookH.Test)
+				r.Post("/providers", providerH.Create)
+				r.Get("/providers", providerH.List)
+				r.Put("/providers/{id}", providerH.Update)
+				r.Delete("/providers/{id}", providerH.Delete)
 
-			r.Get("/usage/summary", usageH.GetSummary)
-			r.Get("/usage/requests", usageH.GetEvents)
+				r.Post("/api-keys", apikeyH.Create)
+				r.Get("/api-keys", apikeyH.List)
+				r.Delete("/api-keys", apikeyH.Revoke)
+				r.Post("/api-keys/revoke", apikeyH.Revoke)
+
+				r.Post("/routing/rules", routingH.Create)
+				r.Get("/routing/rules", routingH.List)
+				r.Get("/routing/rules/{id}", routingH.GetByID)
+				r.Delete("/routing/rules/{id}", routingH.Delete)
+
+				r.Post("/models", modelH.Create)
+				r.Get("/models", modelH.List)
+				r.Delete("/models/{id}", modelH.Delete)
+
+				r.Post("/guardrails", guardrailH.Create)
+				r.Get("/guardrails", guardrailH.List)
+				r.Delete("/guardrails/{id}", guardrailH.Delete)
+
+				r.Post("/webhooks", webhookH.Create)
+				r.Get("/webhooks", webhookH.List)
+				r.Delete("/webhooks/{id}", webhookH.Delete)
+				r.Post("/webhooks/test", webhookH.Test)
+
+				r.Get("/usage/summary", usageH.GetSummary)
+				r.Get("/usage/requests", usageH.GetEvents)
+			})
 		}
 	})
 

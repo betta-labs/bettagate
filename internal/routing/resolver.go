@@ -5,10 +5,63 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/betta-labs/bettagate/internal/domain/routing"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 )
+
+// ModelAlias is the OpenAI-compatible /v1/models list entry for a client-facing
+// model alias (a routing rule's match_model). Clients may put `id` in the
+// `model` field of /v1/chat/completions.
+type ModelAlias struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Created int64  `json:"created"`
+	OwnedBy string `json:"owned_by"`
+}
+
+// ListMatchModels returns the deduplicated, sorted set of client-facing model
+// aliases resolvable for the given organization. It merges org-specific rules
+// with the global wildcard ("*") rules. The wildcard alias "*" itself is
+// excluded since it is not a concrete model name.
+func (r *MemoryResolver) ListMatchModels(orgID string) []ModelAlias {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	seen := make(map[string]bool)
+	var out []ModelAlias
+
+	add := func(rules map[string]*ResolvedRoute) {
+		for alias := range rules {
+			if alias == "" || alias == "*" {
+				continue
+			}
+			if seen[alias] {
+				continue
+			}
+			seen[alias] = true
+			out = append(out, ModelAlias{
+				ID:      alias,
+				Object:  "model",
+				Created: time.Now().Unix(),
+				OwnedBy: "bettagate",
+			})
+		}
+	}
+
+	if orgID != "" {
+		if rules, ok := r.rules[orgID]; ok {
+			add(rules)
+		}
+	}
+	if rules, ok := r.rules["*"]; ok {
+		add(rules)
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
 
 type RouteTarget struct {
 	ProviderID    string `json:"provider_id"`

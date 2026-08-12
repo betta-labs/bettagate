@@ -46,8 +46,20 @@ func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeGemi
 
 // --- Gemini request/response types ---
 
+type geminiInlineData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
+type geminiFunctionCall struct {
+	Name string         `json:"name"`
+	Args map[string]any `json:"args"`
+}
+
 type geminiPart struct {
-	Text string `json:"text"`
+	Text         string              `json:"text,omitempty"`
+	InlineData   *geminiInlineData   `json:"inlineData,omitempty"`
+	FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
 }
 
 type geminiContent struct {
@@ -55,14 +67,27 @@ type geminiContent struct {
 	Parts []geminiPart `json:"parts"`
 }
 
+type geminiFunctionDeclaration struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
+}
+
+type geminiTool struct {
+	FunctionDeclarations []geminiFunctionDeclaration `json:"functionDeclarations"`
+}
+
 type geminiRequest struct {
-	Contents         []geminiContent  `json:"contents"`
-	GenerationConfig *generationConfig `json:"generationConfig,omitempty"`
+	Contents          []geminiContent   `json:"contents"`
+	SystemInstruction *geminiContent    `json:"systemInstruction,omitempty"`
+	Tools             []geminiTool      `json:"tools,omitempty"`
+	GenerationConfig  *generationConfig `json:"generationConfig,omitempty"`
 }
 
 type generationConfig struct {
-	Temperature  *float64 `json:"temperature,omitempty"`
-	MaxOutTokens *int     `json:"maxOutputTokens,omitempty"`
+	Temperature     *float64 `json:"temperature,omitempty"`
+	MaxOutTokens    *int     `json:"maxOutputTokens,omitempty"`
+	ResponseMimeType string   `json:"responseMimeType,omitempty"`
 }
 
 type geminiCandidate struct {
@@ -89,26 +114,57 @@ type geminiError struct {
 }
 
 // transformRequest converts a provider.ChatRequest to the Gemini generateContent format.
-// Note: Gemini uses "user"/"model" roles (not "assistant").
 func transformRequest(req *provider.ChatRequest) geminiRequest {
 	var contents []geminiContent
+	var systemInst *geminiContent
+
 	for _, m := range req.Messages {
 		role := m.Role
 		if role == "assistant" {
 			role = "model"
 		}
-		if role == "system" {
-			// Gemini v1 doesn't have a top-level system instruction in basic API;
-			// prepend as a user message with "System:" prefix.
-			contents = append(contents, geminiContent{
-				Role:  "user",
-				Parts: []geminiPart{{Text: "System: " + m.Content}},
-			})
+
+		var parts []geminiPart
+
+		// Process Vision Parts if available
+		if len(m.Parts) > 0 {
+			for _, p := range m.Parts {
+				if p.Type == "text" && p.Text != "" {
+					parts = append(parts, geminiPart{Text: p.Text})
+				} else if p.Type == "image_url" && p.ImageURL != nil {
+					url := p.ImageURL.URL
+					if strings.HasPrefix(url, "data:") {
+						idx := strings.Index(url, ";base64,")
+						if idx > 0 {
+							mimeType := strings.TrimPrefix(url[:idx], "data:")
+							base64Data := url[idx+8:]
+							parts = append(parts, geminiPart{
+								InlineData: &geminiInlineData{
+									MimeType: mimeType,
+									Data:     base64Data,
+								},
+							})
+						}
+					}
+				}
+			}
+		}
+
+		if len(parts) == 0 && m.Content != "" {
+			parts = append(parts, geminiPart{Text: m.Content})
+		}
+
+		if m.Role == "system" {
+			systemInst = &geminiContent{
+				Role:  "system",
+				Parts: parts,
+			}
 			continue
 		}
+
 		contents = append(contents, geminiContent{
 			Role:  role,
-			Parts: []geminiPart{{Text: m.Content}},
+			Parts: parts,
 		})
 	}
 
@@ -117,9 +173,32 @@ func transformRequest(req *provider.ChatRequest) geminiRequest {
 		MaxOutTokens: req.MaxTokens,
 	}
 
+	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_object" {
+		genCfg.ResponseMimeType = "application/json"
+	}
+
+	var gemTools []geminiTool
+	if len(req.Tools) > 0 {
+		var decls []geminiFunctionDeclaration
+		for _, t := range req.Tools {
+			if t.Type == "function" {
+				decls = append(decls, geminiFunctionDeclaration{
+					Name:        t.Function.Name,
+					Description: t.Function.Description,
+					Parameters:  t.Function.Parameters,
+				})
+			}
+		}
+		if len(decls) > 0 {
+			gemTools = append(gemTools, geminiTool{FunctionDeclarations: decls})
+		}
+	}
+
 	return geminiRequest{
-		Contents:         contents,
-		GenerationConfig: genCfg,
+		Contents:          contents,
+		SystemInstruction: systemInst,
+		Tools:             gemTools,
+		GenerationConfig:  genCfg,
 	}
 }
 
@@ -166,8 +245,30 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 	}
 
 	text := ""
-	if len(gemResp.Candidates) > 0 && len(gemResp.Candidates[0].Content.Parts) > 0 {
-		text = gemResp.Candidates[0].Content.Parts[0].Text
+	var toolCalls []provider.ToolCall
+
+	if len(gemResp.Candidates) > 0 {
+		for _, part := range gemResp.Candidates[0].Content.Parts {
+			if part.Text != "" {
+				text += part.Text
+			}
+			if part.FunctionCall != nil {
+				argsBytes, _ := json.Marshal(part.FunctionCall.Args)
+				toolCalls = append(toolCalls, provider.ToolCall{
+					ID:   fmt.Sprintf("call_%s", part.FunctionCall.Name),
+					Type: "function",
+					Function: provider.FunctionCall{
+						Name:      part.FunctionCall.Name,
+						Arguments: string(argsBytes),
+					},
+				})
+			}
+		}
+	}
+
+	finishReason := "stop"
+	if len(gemResp.Candidates) > 0 && gemResp.Candidates[0].FinishReason != "" {
+		finishReason = strings.ToLower(gemResp.Candidates[0].FinishReason)
 	}
 
 	return &provider.ChatResponse{
@@ -175,9 +276,13 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 		Model: model,
 		Choices: []provider.Choice{
 			{
-				Index:        0,
-				Message:      provider.ChatMessage{Role: "assistant", Content: text},
-				FinishReason: strings.ToLower(gemResp.Candidates[0].FinishReason),
+				Index: 0,
+				Message: provider.ChatMessage{
+					Role:      "assistant",
+					Content:   text,
+					ToolCalls: toolCalls,
+				},
+				FinishReason: finishReason,
 			},
 		},
 		Usage: provider.Usage{
@@ -188,7 +293,6 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 	}, nil
 }
 
-// ChatStream implements streaming via Gemini's streamGenerateContent SSE endpoint.
 func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-chan provider.StreamEvent, error) {
 	model := c.upstreamModel(req)
 	url := fmt.Sprintf("%s/v1beta/models/%s:streamGenerateContent?key=%s&alt=sse",
@@ -241,15 +345,32 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 				continue
 			}
 
-			// Extract text content from candidate
 			text := ""
-			if len(chunk.Candidates) > 0 && len(chunk.Candidates[0].Content.Parts) > 0 {
-				text = chunk.Candidates[0].Content.Parts[0].Text
+			var toolCalls []provider.ToolCall
+			if len(chunk.Candidates) > 0 {
+				for _, p := range chunk.Candidates[0].Content.Parts {
+					if p.Text != "" {
+						text += p.Text
+					}
+					if p.FunctionCall != nil {
+						argsBytes, _ := json.Marshal(p.FunctionCall.Args)
+						toolCalls = append(toolCalls, provider.ToolCall{
+							ID:   fmt.Sprintf("call_%s", p.FunctionCall.Name),
+							Type: "function",
+							Function: provider.FunctionCall{
+								Name:      p.FunctionCall.Name,
+								Arguments: string(argsBytes),
+							},
+						})
+					}
+				}
 			}
 
-			ev := provider.StreamEvent{Content: text}
+			ev := provider.StreamEvent{
+				Content:   text,
+				ToolCalls: toolCalls,
+			}
 
-			// Attach usage if present in the chunk
 			if chunk.UsageMetadata.TotalTokenCount > 0 {
 				ev.Usage = &provider.Usage{
 					PromptTokens:     chunk.UsageMetadata.PromptTokenCount,

@@ -66,3 +66,42 @@ func TestMemoryResolverNotFound(t *testing.T) {
 		t.Errorf("expected ErrModelNotFound for unknown org, got %v", err)
 	}
 }
+
+func TestMemoryResolverListMatchModels(t *testing.T) {
+	resolver := NewMemoryResolver()
+
+	// Global (wildcard org) rules
+	resolver.RegisterResolvedRoute(&ResolvedRoute{OrgID: "*", MatchModel: "gpt-4o", Targets: []RouteTarget{{ProviderID: "p1", ModelID: "m1"}}})
+	resolver.RegisterResolvedRoute(&ResolvedRoute{OrgID: "*", MatchModel: "claude-3-5-sonnet", Targets: []RouteTarget{{ProviderID: "p2", ModelID: "m2"}}})
+	// Org-specific rule (should also appear) + a duplicate alias in global scope (deduped)
+	resolver.RegisterResolvedRoute(&ResolvedRoute{OrgID: "org-1", MatchModel: "deepseek-r1", Targets: []RouteTarget{{ProviderID: "p3", ModelID: "m3"}}})
+	resolver.RegisterResolvedRoute(&ResolvedRoute{OrgID: "org-1", MatchModel: "gpt-4o", Targets: []RouteTarget{{ProviderID: "p4", ModelID: "m4"}}})
+
+	// Unknown org -> only global rules
+	got := resolver.ListMatchModels("org-unknown")
+	if len(got) != 2 {
+		t.Fatalf("expected 2 global aliases for unknown org, got %d", len(got))
+	}
+
+	// org-1 -> global + org-specific (deduped)
+	got = resolver.ListMatchModels("org-1")
+	if len(got) != 3 {
+		t.Fatalf("expected 3 aliases for org-1 (gpt-4o, claude-3-5-sonnet, deepseek-r1), got %d", len(got))
+	}
+	// Sorted alphabetically
+	wantOrder := []string{"claude-3-5-sonnet", "deepseek-r1", "gpt-4o"}
+	for i, m := range got {
+		if m.ID != wantOrder[i] {
+			t.Errorf("alias[%d]: expected %s, got %s", i, wantOrder[i], m.ID)
+		}
+		if m.Object != "model" {
+			t.Errorf("alias %s: expected object=model, got %s", m.ID, m.Object)
+		}
+	}
+
+	// Empty resolver returns empty (not nil)
+	empty := NewMemoryResolver().ListMatchModels("org-x")
+	if len(empty) != 0 {
+		t.Errorf("expected empty list for empty resolver, got %d", len(empty))
+	}
+}

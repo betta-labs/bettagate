@@ -1,7 +1,6 @@
 # Binaries & Build Output
 bin/
 dist/
-bettagate
 *.exe
 *.exe~
 *.dll

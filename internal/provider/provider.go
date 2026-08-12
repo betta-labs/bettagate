@@ -32,11 +32,41 @@ type Usage struct {
 	TotalTokens      int `json:"total_tokens"`
 }
 
+type FunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+type ToolCall struct {
+	Index    int          `json:"index,omitempty"`
+	ID       string       `json:"id"`
+	Type     string       `json:"type"` // "function"
+	Function FunctionCall `json:"function"`
+}
+
+type FunctionDefinition struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	Parameters  map[string]any `json:"parameters,omitempty"`
+}
+
+type Tool struct {
+	Type     string             `json:"type"` // "function"
+	Function FunctionDefinition `json:"function"`
+}
+
+type ResponseFormat struct {
+	Type       string         `json:"type"` // "json_object" or "json_schema"
+	JSONSchema map[string]any `json:"json_schema,omitempty"`
+}
+
 type StreamEvent struct {
 	ID               string                  `json:"id,omitempty"`
 	Content          string                  `json:"content,omitempty"`
 	ReasoningContent string                  `json:"reasoning_content,omitempty"` // DeepSeek-R1 thinking tokens
 	Role             string                  `json:"role,omitempty"`
+	FinishReason     string                  `json:"finish_reason,omitempty"`
+	ToolCalls        []ToolCall              `json:"tool_calls,omitempty"`
 	Err              *normalize.GatewayError `json:"error,omitempty"`
 	Usage            *Usage                  `json:"usage,omitempty"` // Non-nil on stream finish or when usage chunk arrives
 	RawChunk         []byte                  `json:"-"`               // Raw chunk bytes for passthrough
@@ -58,17 +88,30 @@ type ChatMessage struct {
 	Content          string        `json:"content"`
 	ReasoningContent string        `json:"reasoning_content,omitempty"` // DeepSeek-R1 CoT
 	Parts            []ContentPart `json:"parts,omitempty"`             // Multimodal Vision parts
+	ToolCalls        []ToolCall    `json:"tool_calls,omitempty"`        // Assistant tool calls
+	ToolCallID       string        `json:"tool_call_id,omitempty"`      // Role == "tool" ID
+	Name             string        `json:"name,omitempty"`
 }
 
 type ChatRequest struct {
-	Model         string        `json:"model"`
-	UpstreamModel string        `json:"-"` // Resolved physical model ID
-	Messages      []ChatMessage `json:"messages"`
-	Stream        bool          `json:"stream,omitempty"`
-	Temperature   *float64      `json:"temperature,omitempty"`
-	TopP          *float64      `json:"top_p,omitempty"`
-	MaxTokens     *int          `json:"max_tokens,omitempty"`
-	RawPayload    []byte        `json:"-"` // Passthrough raw request payload
+	Model            string          `json:"model"`
+	UpstreamModel    string          `json:"-"` // Resolved physical model ID
+	Messages         []ChatMessage   `json:"messages"`
+	Tools            []Tool          `json:"tools,omitempty"`
+	ToolChoice       any             `json:"tool_choice,omitempty"`
+	ResponseFormat   *ResponseFormat `json:"response_format,omitempty"`
+	Stream           bool            `json:"stream,omitempty"`
+	Temperature      *float64        `json:"temperature,omitempty"`
+	TopP             *float64        `json:"top_p,omitempty"`
+	TopK             *int            `json:"top_k,omitempty"`
+	MaxTokens        *int            `json:"max_tokens,omitempty"`
+	Stop             []string        `json:"stop,omitempty"`
+	Seed             *int            `json:"seed,omitempty"`
+	N                *int            `json:"n,omitempty"`
+	PresencePenalty  *float64        `json:"presence_penalty,omitempty"`
+	FrequencyPenalty *float64        `json:"frequency_penalty,omitempty"`
+	User             string          `json:"user,omitempty"`
+	RawPayload       []byte          `json:"-"` // Passthrough raw request payload
 }
 
 type Choice struct {
@@ -105,11 +148,11 @@ type EmbeddingResponse struct {
 }
 
 type AudioTranscriptionRequest struct {
-	Model       string  `json:"model"`
-	FileBytes   []byte  `json:"-"`
-	FileName    string  `json:"-"`
-	Language    string  `json:"language,omitempty"`
-	Prompt      string  `json:"prompt,omitempty"`
+	Model       string   `json:"model"`
+	FileBytes   []byte   `json:"-"`
+	FileName    string   `json:"-"`
+	Language    string   `json:"language,omitempty"`
+	Prompt      string   `json:"prompt,omitempty"`
 	Temperature *float64 `json:"temperature,omitempty"`
 }
 

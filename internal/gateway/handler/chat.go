@@ -2,210 +2,129 @@ package handler
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"time"
 
-	"github.com/betta-labs/bettagate/internal/gateway/normalize"
-	"github.com/betta-labs/bettagate/internal/observability/logger"
 	"github.com/betta-labs/bettagate/internal/provider"
-	"github.com/go-chi/chi/v5/middleware"
 )
 
-type ChatHandler struct {
-	Provider provider.Provider
-	Log      *logger.Logger
-}
-
+// openAIChatRequest mirrors the OpenAI Chat Completions request body. It is the
+// single parsing surface for /v1/chat/completions: every field the client may
+// send is decoded here and forwarded into provider.ChatRequest so adapters can
+// translate tool calling, structured output, reasoning params, and vision parts.
 type openAIChatRequest struct {
-	Model       string              `json:"model"`
-	Messages    []openAIChatMessage `json:"messages"`
-	Temperature *float64            `json:"temperature,omitempty"`
-	MaxTokens   *int                `json:"max_tokens,omitempty"`
-	Stream      bool                `json:"stream,omitempty"`
+	Model            string                 `json:"model"`
+	Messages         []openAIChatMessage    `json:"messages"`
+	Temperature      *float64               `json:"temperature,omitempty"`
+	TopP             *float64               `json:"top_p,omitempty"`
+	TopK             *int                   `json:"top_k,omitempty"`
+	MaxTokens        *int                   `json:"max_tokens,omitempty"`
+	Stop             []string               `json:"stop,omitempty"`
+	Seed             *int                   `json:"seed,omitempty"`
+	N                *int                   `json:"n,omitempty"`
+	PresencePenalty  *float64               `json:"presence_penalty,omitempty"`
+	FrequencyPenalty *float64               `json:"frequency_penalty,omitempty"`
+	Stream           bool                   `json:"stream,omitempty"`
+	User             string                 `json:"user,omitempty"`
+	Tools            []provider.Tool        `json:"tools,omitempty"`
+	ToolChoice       any                    `json:"tool_choice,omitempty"` // "auto"|"none"|"required"|{type:function,...}
+	ResponseFormat   *provider.ResponseFormat `json:"response_format,omitempty"`
 }
 
+// openAIChatMessage mirrors a single OpenAI message. Content is kept as raw JSON
+// because OpenAI allows either a plain string (text) or an array of content
+// parts (vision / multimodal). parseMessageContent normalizes both into the
+// provider.ChatMessage model.
 type openAIChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string          `json:"role"`
+	Content    json.RawMessage `json:"content,omitempty"`
+	ToolCalls  []provider.ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID string          `json:"tool_call_id,omitempty"`
+	Name       string          `json:"name,omitempty"`
 }
 
-func (h *ChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
-	reqID := r.Header.Get("X-Request-ID")
-	if reqID == "" {
-		reqID = middleware.GetReqID(r.Context())
+// toProviderMessage converts a parsed OpenAI message into the provider model,
+// handling both string and array (multimodal) content shapes.
+func (m openAIChatMessage) toProviderMessage() provider.ChatMessage {
+	pm := provider.ChatMessage{
+		Role:       m.Role,
+		ToolCalls:  m.ToolCalls,
+		ToolCallID: m.ToolCallID,
+		Name:       m.Name,
 	}
-
-	var body openAIChatRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
-		return
-	}
-	if body.Model == "" {
-		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "model is required", "missing_model")
-		return
-	}
-	if len(body.Messages) == 0 {
-		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "messages is required", "missing_messages")
-		return
-	}
-
-	if body.Stream {
-		h.streamChatCompletions(w, r, &body, reqID, start)
-		return
-	}
-
-	msgs := make([]provider.ChatMessage, 0, len(body.Messages))
-	for _, m := range body.Messages {
-		msgs = append(msgs, provider.ChatMessage{Role: m.Role, Content: m.Content})
-	}
-
-	preq := &provider.ChatRequest{
-		Model:       body.Model,
-		Messages:    msgs,
-		Temperature: body.Temperature,
-		MaxTokens:   body.MaxTokens,
-		Stream:      false,
-	}
-
-	resp, err := h.Provider.Chat(r.Context(), preq)
-	if err != nil {
-		h.Log.Error("chat failed",
-			logger.String("request_id", reqID),
-			logger.Err(err),
-		)
-		normalize.WriteGatewayError(w, r, err)
-		return
-	}
-
-	var choices []map[string]any
-	for _, c := range resp.Choices {
-		choices = append(choices, map[string]any{
-			"index": c.Index,
-			"message": map[string]any{
-				"role":    c.Message.Role,
-				"content": c.Message.Content,
-			},
-			"finish_reason": c.FinishReason,
-		})
-	}
-
-	out := map[string]any{
-		"id":      resp.ID,
-		"object":  "chat.completion",
-		"created": time.Now().Unix(),
-		"model":   resp.Model,
-		"choices": choices,
-		"usage": map[string]any{
-			"prompt_tokens":     resp.Usage.PromptTokens,
-			"completion_tokens": resp.Usage.CompletionTokens,
-			"total_tokens":      resp.Usage.TotalTokens,
-		},
-	}
-
-	latency := time.Since(start).Milliseconds()
-	h.Log.Info("chat ok",
-		logger.String("request_id", reqID),
-		logger.String("model", body.Model),
-		logger.String("provider", h.Provider.Name()),
-		logger.Int64("latency_ms", latency),
-	)
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
+	pm.Content, pm.Parts = parseMessageContent(m.Content)
+	return pm
 }
 
-func (h *ChatHandler) streamChatCompletions(
-	w http.ResponseWriter,
-	r *http.Request,
-	body *openAIChatRequest,
-	reqID string,
-	start time.Time,
-) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", "streaming not supported", "stream_unsupported")
-		return
+// parseMessageContent decodes an OpenAI content field which may be a JSON string
+// or a JSON array of content parts (e.g. [{"type":"text","text":"..."},
+// {"type":"image_url","image_url":{"url":"..."}}]).
+func parseMessageContent(raw json.RawMessage) (string, []provider.ContentPart) {
+	if len(raw) == 0 {
+		return "", nil
 	}
-
-	msgs := make([]provider.ChatMessage, 0, len(body.Messages))
-	for _, m := range body.Messages {
-		msgs = append(msgs, provider.ChatMessage{Role: m.Role, Content: m.Content})
-	}
-	preq := &provider.ChatRequest{
-		Model:       body.Model,
-		Messages:    msgs,
-		Temperature: body.Temperature,
-		MaxTokens:   body.MaxTokens,
-		Stream:      true,
-	}
-
-	ch, err := h.Provider.ChatStream(r.Context(), preq)
-	if err != nil {
-		h.Log.Error("stream open failed", logger.String("request_id", reqID), logger.Err(err))
-		normalize.WriteGatewayError(w, r, err)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
-
-	id := "chatcmpl-stream"
-	writeSSE := func(v any) {
-		b, _ := json.Marshal(v)
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
-		flusher.Flush()
-	}
-
-	for ev := range ch {
-		if ev.Err != nil {
-			h.Log.Error("stream error", logger.String("request_id", reqID), logger.Err(ev.Err))
-			break
+	switch raw[0] {
+	case '"':
+		var s string
+		if err := json.Unmarshal(raw, &s); err == nil {
+			return s, nil
 		}
-
-		if len(ev.RawChunk) > 0 {
-			_, _ = w.Write(ev.RawChunk)
-			if !bytesHasNewline(ev.RawChunk) {
-				_, _ = w.Write([]byte("\n\n"))
+	case '[':
+		var parts []provider.ContentPart
+		if err := json.Unmarshal(raw, &parts); err == nil {
+			// Also extract a concatenated plain-text view for providers that
+			// only accept string content (e.g. older adapters / logging).
+			text := ""
+			for _, p := range parts {
+				if p.Type == "text" && p.Text != "" {
+					if text != "" {
+						text += "\n"
+					}
+					text += p.Text
+				}
 			}
-			flusher.Flush()
-			continue
-		}
-
-		if ev.Content != "" {
-			writeSSE(map[string]any{
-				"id":      id,
-				"object":  "chat.completion.chunk",
-				"created": time.Now().Unix(),
-				"model":   body.Model,
-				"choices": []map[string]any{
-					{
-						"index": 0,
-						"delta": map[string]any{
-							"content": ev.Content,
-						},
-						"finish_reason": nil,
-					},
-				},
-			})
+			return text, parts
 		}
 	}
-
-	_, _ = fmt.Fprintf(w, "data: [DONE]\n\n")
-	flusher.Flush()
-
-	h.Log.Info("chat stream ok",
-		logger.String("request_id", reqID),
-		logger.String("model", body.Model),
-		logger.String("provider", h.Provider.Name()),
-		logger.Int64("latency_ms", time.Since(start).Milliseconds()),
-	)
+	return "", nil
 }
 
+// toProviderRequest builds a provider.ChatRequest from the parsed OpenAI body.
+func (body *openAIChatRequest) toProviderRequest() *provider.ChatRequest {
+	msgs := make([]provider.ChatMessage, 0, len(body.Messages))
+	for _, m := range body.Messages {
+		msgs = append(msgs, m.toProviderMessage())
+	}
+	return &provider.ChatRequest{
+		Model:            body.Model,
+		Messages:         msgs,
+		Stream:           body.Stream,
+		Temperature:      body.Temperature,
+		TopP:             body.TopP,
+		TopK:             body.TopK,
+		MaxTokens:        body.MaxTokens,
+		Stop:             body.Stop,
+		Seed:             body.Seed,
+		N:                body.N,
+		PresencePenalty:  body.PresencePenalty,
+		FrequencyPenalty: body.FrequencyPenalty,
+		User:             body.User,
+		Tools:            body.Tools,
+		ToolChoice:       body.ToolChoice,
+		ResponseFormat:   body.ResponseFormat,
+	}
+}
+
+// bytesHasNewline reports whether a raw SSE chunk already ends with a blank line
+// (the SSE frame terminator). Used to avoid double-terminating passthrough chunks.
 func bytesHasNewline(b []byte) bool {
 	return len(b) >= 2 && b[len(b)-1] == '\n' && b[len(b)-2] == '\n'
+}
+
+// writeJSONSSE is a shared helper that writes one OpenAI-format SSE data frame.
+func writeJSONSSE(w http.ResponseWriter, flusher http.Flusher, v any) {
+	b, _ := json.Marshal(v)
+	_, _ = w.Write([]byte("data: "))
+	_, _ = w.Write(b)
+	_, _ = w.Write([]byte("\n\n"))
+	flusher.Flush()
 }

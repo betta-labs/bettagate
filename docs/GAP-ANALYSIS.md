@@ -1,0 +1,242 @@
+# BettaGate 远期目标与差距分析报告
+
+> 评估日期：2026-08-12  
+> 评估范围：代码（`internal/`、`cmd/`、`pkg/`、`web/`、`tests/`）、文档（`docs/`、`AGENTS.md`、`README*`）、数据库迁移（`migrations/`）  
+> 对标对象：TokenHub（astaxie/TokenHub）、one-api（songquanpeng）、Portkey
+
+---
+
+## 一、项目定位与远期目标
+
+### 1.1 北极星（来自 AGENTS.md / domain-model.md）
+
+> **首先成为一个极佳的 Gateway；让真实的企业使用数据告诉我们控制面（Control Plane）该如何演进。**
+> 长期方向：*企业 AI 的控制层（the control layer for enterprise AI）*。
+
+### 1.2 v0.1 明确要解决的 5 件事
+
+1. 集中式 Provider 与 Key 管理（消除 per-app key 散乱）
+2. 统一的 OpenAI 兼容 API
+3. 显式路由 + 同模型故障转移（Same-Model Failover）
+4. 请求可观测性（延迟、错误、provider/model）
+5. 标准化 Usage 事件（token、成本估算、归因）
+
+### 1.3 v0.1 明确「不做」（克制原则）
+
+复杂预算、SSO/SCIM、完整 RBAC、自动能力降级、MCP 网关、RAG、Agent 构建器、Prompt 市场、SaaS 计费。
+
+### 1.4 四条不可妥协原则
+
+| 原则 | 含义 |
+|------|------|
+| **Model Capability Is Sacred** | 禁止隐式把高端模型降级到弱模型；只允许同模型跨 Provider 故障转移 |
+| **Explicit Configuration** | 路由/故障转移/限额都由运维显式配置，不做「聪明」自动化 |
+| **Transparent Infrastructure** | OpenAI SDK 改 base_url + key 即可用，保留 SSE 语义 |
+| **Usage Before Governance** | 每个请求都能产出 UsageEvent；上游缺失时标 `usage_available=false`，绝不伪造 token |
+
+**结论：BettaGate 的远期目标是「企业 AI 控制层」，但 v0.1 战略是先把数据面（Gateway）做扎实，控制面留待真实数据驱动演进。这是一个克制且正确的分层策略。**
+
+---
+
+## 二、当前实现现状（已逐文件核实）
+
+### 2.1 架构落地情况
+
+真实装配根在 `internal/app/app.go`（`App.New` + `App.Run`），由 `cmd/bettagate/main.go` 调用。**注意：`internal/server/router.go` 与 `internal/server/handler/handler.go`（`AdminHandler`/`GatewayHandler`）是死代码，从未被引用**——所有路由都在 `app.go` 内用 chi 内联装配。这是一个需要清理的误导项。
+
+| 组件 | 状态 | 证据 |
+|------|------|------|
+| 数据面 :8080 | ✅ 已装配 | `app.go:224-249`，挂载 `/v1/chat/completions`、`/v1/embeddings`、`/v1/models`、`/healthz` |
+| 控制面 :8081 | ✅ 已装配 | `app.go:252-333`，挂载 `/api/v1/*` 全套管理 API |
+| PostgreSQL 持久化 | ✅ pgxpool + 自动迁移 | `app.go:66-80`、`runAutoMigrations` |
+| Redis 分布式限流 | ⚠️ 可选 | `app.go:202-206`，需 `BG_REDIS_ADDR` 环境变量 |
+| 7 步数据 Pipeline | ✅ 完整 | `internal/gateway/pipeline/pipeline.go` |
+
+### 2.2 数据面能力（已实现）
+
+`DataPipeline` 完整实现了 7 步管线，且**严格遵守 Capability Sacred**——故障转移只在 `getOrderedTargets` 返回的同模型目标间进行（`pipeline.go:183-274`）：
+
+1. ✅ 认证上下文注入（SHA-256 key hash 校验）
+2. ✅ Guardrail（注入/越狱启发式检测，block/log/sanitize）+ PII 脱敏
+3. ✅ 路由解析（Priority + Nginx Smooth WRR，`routing/strategy.go`）
+4. ✅ Provider 查找 + AES-256-GCM 凭证解密（`providerRepo.GetDecryptedAPIKey`）
+5. ✅ 上游执行 + Full Jitter 退避重试 + 同模型故障转移（`routing/retry.go`、`failover.go`）
+6. ✅ PII 还原（流式 chunk 级 + 非流式，`pipeline.go:217-224`、`386-394`）
+7. ✅ 异步 UsageEvent（非阻塞 channel，`emitUsageEvent` + 消费 worker `app.go:179-190`）
+
+**容灾机制扎实**：三态熔断器（`routing/circuit.go`，3 次连续可重试错误或单次 401 即跳闸，60s 冷却，Half-Open 探活）；永久错误（400/403/404/413）立即返回不重试不转移。
+
+### 2.3 控制面能力（已实现且可达）
+
+| 管理域 | CRUD | 路由位置 |
+|--------|------|----------|
+| Providers | Create/List/Update/Delete | `app.go:300-303` |
+| API Keys | Create/List/Revoke | `app.go:305-308` |
+| Routing Rules | Create/List/Get/Delete | `app.go:310-313` |
+| Models | Create/List/Delete | `app.go:315-317` |
+| Guardrails | Create/List/Delete | `app.go:321-323` |
+| Webhooks | Create/List/Delete/Test | `app.go:325-328` |
+| Usage | summary / requests | `app.go:330-331` |
+| SSO/Auth | providers/login/callback/me/logout | `app.go:285-289` |
+
+Postgres 仓储实现完整（`apikey` 7 方法、`provider` 8 方法含加解密、`routing` 8、`usage` 5、`model` 4、`user` 4、`guardrail` 3、`webhook` 3）。
+
+### 2.4 Provider 适配器（关键短板区）
+
+| 适配器 | Chat | Stream | Embeddings | 缺口 |
+|--------|------|--------|------------|------|
+| OpenAI | ✅ | ✅ | ✅ | 流式丢弃 `reasoning_content`；无类型化 `tool_calls` |
+| DeepSeek | ✅ | ✅ | ✅ | **唯一正确解析 thinking token 的适配器**（`deepseek/client.go:138,232`） |
+| Anthropic | ✅ | ✅ | ❌ 返回 unsupported | 无 tool use、无 vision content blocks、无 structured output；`MaxTokens` 硬编码 4096 |
+| Gemini | ✅ | ✅ | ✅ | 仅 `Text` part，无 `inline_data`(vision)、无 `function_call`；system message 被 hack 成 user message |
+| Compatible | ✅ | ✅ | ✅ | 薄封装继承 OpenAI 全部缺口 |
+
+**核心问题：`ChatRequest`/`ChatMessage` 数据模型是文本中心化的。** `provider.go` 虽定义了 `ReasoningContent` 字段和 `Parts`（vision）模型，但 Anthropic/Gemini 适配器完全忽略它们；`tool_calls`/`function_call`/`response_format`（json_schema）根本未建模，只能靠 OpenAI 的 `RawPayload` 透传。
+
+### 2.5 可观测性
+
+| 能力 | 状态 | 说明 |
+|------|------|------|
+| Prometheus 指标 | ✅ 真实 | 手写 text-format 0.0.4（`observability/metrics.go`），暴露 `/metrics`；counter/gauge/histogram 齐全 |
+| OpenTelemetry 链路 | ❌ 空实现 | `InitTracer` 返回空函数，**无 OTLP exporter**；仅做 W3C traceparent 上下文传播，span 从不导出 |
+| 结构化请求日志 | ✅ 真实 | zap + request_id/trace_id/org_id 字段 + 脱敏（`logger/redact.go`） |
+
+### 2.6 测试覆盖
+
+23 个 `_test.go`。**亮点**：`tests/integration/gateway_test.go`（6 个场景：成功/503 故障转移/400 不转移/熔断跳过/流式转移/embeddings）和 `pipeline_test.go`（端到端 PII+metrics+usage）扎实。**短板**：`tests/e2e/e2e_test.go` 名不副实——直接打 mock 上游、绕过网关；`tests/integration/integration_test.go` 是空文件；**无 Anthropic/Gemini/Compatible 契约测试**；无 OpenAI tool_calls 路径测试。
+
+### 2.7 Web 控制台
+
+Next.js 14 + React 18，**可用非脚手架**。`web/lib/api.ts` 是真实类型化 API client，覆盖 providers/api-keys/routing/models/guardrails/webhooks/usage；各页面（providers、api-keys、usage、routing、models、webhooks、guardrails、login、dashboard）均有真实实现（如 providers 页 13 个预设、删除确认、dashboard 10s 自动刷新）。`web/features/*/index.ts`（7 个）是空壳死代码。
+
+---
+
+## 三、对标产品能力矩阵
+
+| 能力维度 | BettaGate v0.1 | one-api | TokenHub | Portkey |
+|----------|----------------|---------|----------|---------|
+| **OpenAI 兼容 API** | ✅ chat/embeddings/models | ✅ +绘图 | ✅ +/v1/responses | ✅ 1600+ LLM |
+| **Provider 数量** | 5（OpenAI/Anthropic/Gemini/DeepSeek/Compatible） | 30+ | 7+ 主流 | 1600+ |
+| **同模型故障转移** | ✅ 严格 | ⚠️ 同类渠道轮询 | ✅ | ✅ fallbacks |
+| **跨模型 fallback** | ❌ 明确禁止 | ⚠️ 模型映射 | ✅ 显式配置 | ✅ conditional routing |
+| **负载均衡** | ✅ Smooth WRR+Priority | ✅ 权重轮询 | ✅ 优先级/权重 | ✅ 权重+canary |
+| **熔断器** | ✅ 三态 | ❌ | ⚠️ 健康检查 | ✅ |
+| **重试** | ✅ Full Jitter | ✅ 自动重试 | ✅ | ✅ smart retry |
+| **Tool/Function Calling** | ❌ 未建模 | ⚠️ 透传 | ✅ | ✅ |
+| **Vision/多模态** | ❌ 模型有字段、适配器忽略 | ⚠️ | ✅ | ✅ |
+| **Reasoning token** | ⚠️ 仅 DeepSeek | ❌ | ✅ | ✅ |
+| **Semantic Cache** | ❌ | ❌ | ❌ | ✅ |
+| **Prompt 管理/A/B** | ❌ | ❌ | ❌ | ✅ 版本化 |
+| **PII 脱敏** | ✅ 流式+非流式 | ❌ | ❌ | ✅ |
+| **Guardrails** | ✅ 启发式注入检测 | ❌ | ❌ | ✅ PII/内容/自定义规则 |
+| **Token 计费/配额** | ⚠️ 仅月度预算软硬限 | ✅ 额度+倍率+兑换码 | ✅ 项目额度+并发 | ✅ 预算+虚拟 key |
+| **成本归因** | ⚠️ org/app 维度 | ✅ 用户/分组 | ✅ 团队/项目/模型 | ✅ 团队/部门/用户 |
+| **RBAC** | ❌ | ⚠️ 用户分组 | ✅ 三角色分治 | ✅ org/team/role |
+| **SSO** | ✅ GitHub/Google/OIDC | ✅ 邮箱/GitHub/飞书/微信 | ✅ OIDC | ✅ SAML/Okta/Azure AD |
+| **审计日志** | ⚠️ usage 事件 | ✅ 请求日志 | ✅ 完整审计 | ✅ activity log |
+| **可观测性** | ⚠️ Prom 真实/OTel 空 | ⚠️ 简单日志 | ⚠️ | ✅ 50+ 指标+全链路 trace |
+| **多租户** | ✅ Organization 隔离 | ✅ 多用户 | ✅ | ✅ workspace/team |
+| **分布式部署** | ⚠️ Redis 可选 | ✅ 多机 | ✅ Docker | ✅ 混合部署 |
+| **合规认证** | ❌ | ❌ | ❌ | ✅ SOC2/GDPR/HIPAA |
+
+---
+
+## 四、距离完备企业级 AI Gateway 的工作清单（按优先级）
+
+### P0 — 修稳定性与正确性硬伤（阻塞生产可用）
+
+1. **补全 Provider 适配器的核心能力建模**（最高优先）
+   - 在 `ChatRequest`/`ChatResponse`/`StreamEvent` 中类型化 `tool_calls`/`function_call`/`response_format`/`reasoning_content`/vision `Parts`。
+   - OpenAI 适配器流式解析 `reasoning_content`（当前被丢弃，o1/R1 类模型 CoT 丢失）。
+   - Anthropic 适配器支持 tool_use content blocks + vision；Gemini 支持 `inline_data`+`function_call`；修正 Gemini system message 处理。
+   - 否则任何用 Agent/Tool/多模态的上游请求都会被网关「降能」——这恰恰违背 Capability Sacred 的精神（只是发生在协议层而非路由层）。
+
+2. **`/v1/models` 数据面返回真实列表**（`app.go:246-249` 当前硬编码空数组），应从 `ModelRepository` 按 org 读取。OpenAI 客户端依赖此端点发现模型。
+
+3. **修复 e2e 测试**（`tests/e2e/e2e_test.go` 绕过网关直打 mock），让其真正走 `PipelineChatHandler` → Pipeline → 上游链路，否则端到端覆盖为零。
+
+4. **清理死代码**：删除 `internal/server/router.go`、`internal/server/handler/handler.go`（`AdminHandler`/`GatewayHandler` stub）、`web/features/` 空壳，避免维护者误读装配关系。
+
+### P1 — 补齐企业网关基本面（对标 TokenHub/one-api 已有）
+
+5. **补 Organizations / Applications 控制面**：`organization.go` 仓储全是 `return nil` 桩，且用 `*sql.DB` 与 pgxpool 不一致；无 `Application` 仓储/handler/路由。domain-model 把这俩列为一等实体但实现缺失，导致「哪个 application 消耗最多 token」无法回答。
+
+6. **成本归因细化**：当前 `QuotaMiddleware` 只算 org 级月度总额（`app.go:208-221`）。需下沉到 Application/API Key/Model 维度，并支持按 metadata 的 project/team/env 标签归因（domain-model §6 已预留 metadata 策略，未落地查询）。
+
+7. **真正的 OpenTelemetry 导出**：接入 OTLP exporter（gRPC/HTTP），让 span 真正发到 Jaeger/Tempo。当前 traceparent 只传播不落盘，生产排障等于盲飞。
+
+8. **Provider 契约测试**：为 Anthropic/Gemini/Compatible 建立非流式/流式/错误/超时/usage 五类契约测试（AGENTS.md §5.5 已要求，未实现）。
+
+9. **请求日志与审计**：默认不存 prompt 全文（正确），但需提供显式 opt-in 的请求/响应内容留存 + 保留期策略，满足合规审计场景（TokenHub/Portkey 都有）。
+
+### P2 — 向控制层演进（Portkey 级差异化能力）
+
+10. **条件路由（Conditional Routing）**：基于 metadata/请求特征（如模型能力、上下文长度、用户标签）动态选路。当前只有 explicit/failover/weighted，缺 Portkey 的条件分发与 canary。
+
+11. **语义缓存（Semantic Cache）**：相似请求命中缓存降本降延迟。这是 Portkey 相对 one-api/TokenHub 的显著差异点，也是 FinOps 价值高地。
+
+12. **预算与配额引擎**：从单一月度硬限升级为多维度（per-app/per-key/per-model、按金额或 token、滚动窗口）+ 告警 webhook 联动（webhook 引擎已有，可复用）。
+
+13. **RBAC 与角色分治**：参考 TokenHub 的「普通用户/团队负责人/平台管理员」三工作台模型。当前 SSO 已能建用户（`user.go`），但无角色/权限分层，管理 API 无鉴权（admin 路由无 auth middleware，`app.go:284` 仅 CORS）。
+
+14. **Prompt 管理与版本化**：Portkey 的核心差异化之一，企业需要中心化管理、测试、版本控制 prompt。
+
+### P3 — 生态与规模化
+
+15. **更多 Provider**：Azure OpenAI、AWS Bedrock、Vertex AI、Mistral、Cohere、国产（通义/文心/星火/智谱/混元）。one-api 30+、Portkey 1600+ 是巨大差距。
+
+16. **多机/水平扩展**：当前 Redis 限流可选，但路由规则在内存（`MemoryResolver` 启动时加载，`app.go:162-173`），规则变更需重启或手动 `RegisterResolvedRoute`。需要路由规则变更的实时广播/失效机制。
+
+17. **管理 API 鉴权**：控制面 `/api/v1/*` 除 SSO 外无任何鉴权中间件，任何人可创建/删除 Provider/Key——这是**安全隐患**，应在 P1 甚至 P0 修复。
+
+---
+
+## 五、关键风险与建议
+
+### 5.1 战略层面
+
+BettaGate 的「Gateway First，控制面后置」策略与文档高度自洽，方向正确。但需注意：
+
+- **TokenHub 的定位几乎完全重合**（企业级 AI 网关、Token 治理、OIDC/RBAC、成本归因、私有化部署、Apache 2.0 开源），且已先发开源。BettaGate 需找到差异化锚点，否则在同赛道正面竞争处于后发劣势。
+- **AGENTS.md §8.7 明确不把「订阅账号池化（ToS 敏感中转）」作为主路径**——这与 one-api/TokenHub 的多账号调度模式划清界限，是正确的合规姿态，但也意味着放弃了国内灰产中转市场的「快捷变现」路径，需靠正规企业市场证明价值。
+
+### 5.2 执行层面（必须立即处理）
+
+| 风险 | 严重度 | 位置 |
+|------|--------|------|
+| 管理面 API 无鉴权，任何人可增删 Provider/Key | 🔴 高 | `app.go:284-333` |
+| 适配器文本中心化，tool/vision/reasoning 丢失 | 🔴 高 | `provider/openai/transform.go`、`anthropic/client.go`、`gemini/client.go` |
+| OTel 链路不导出，生产排障困难 | 🟡 中 | `observability/tracer.go:146-148` |
+| Organizations/Applications 控制面缺失 | 🟡 中 | `repository/postgres/organization.go` 全桩 |
+| 路由规则内存态，变更不实时生效 | 🟡 中 | `app.go:162-173`、`routing/resolver` |
+| e2e 测试不经过网关，CI 误报绿 | 🟡 中 | `tests/e2e/e2e_test.go` |
+
+### 5.3 建议的下一步路线图
+
+```
+Phase 1 (P0, 2-3 周)：修硬伤
+  → 适配器能力建模(tool/vision/reasoning) + /v1/models 真实化 + 管理面鉴权 + e2e 修复 + 死代码清理
+
+Phase 2 (P1, 3-4 周)：补基本面
+  → Org/App 控制面 + 成本归因细化 + OTel 导出 + 契约测试 + 审计日志 opt-in
+
+Phase 3 (P2, 4-6 周)：控制层演进
+  → 条件路由 + 语义缓存 + 预算引擎 + RBAC 角色分治
+
+Phase 4 (P3, 持续)：规模化
+  → Provider 扩展 + 水平扩展(路由实时生效) + Prompt 管理
+```
+
+---
+
+## 六、总体评估
+
+**BettaGate 是一个架构设计扎实、原则清晰、但实现深度参差的 v0.1 产品。**
+
+- **架构层（优）**：领域建模清晰、依赖规则严格、7 步管线完整、Capability Sacred 与 Usage Before Governance 真正落地到代码、流式 accounting 不阻塞、容灾三态熔断 + 同模型转移设计专业。
+- **数据面（良）**：核心 chat/embeddings/streaming 可用，PII + Guardrail + 异步 usage 是亮点；但适配器协议层覆盖浅，对 Agent/多模态场景会「静默丢能力」。
+- **控制面（中）**：6 个管理域 + SSO 已装配，但 Org/App 缺失、管理面无鉴权、成本归因粗。
+- **可观测/测试（中下）**：Prometheus 真实但 OTel 空；单测/集成测有亮点但 e2e 失真、无契约测试。
+- **对标差距**：相对 one-api 缺 Provider 广度与计费成熟度；相对 TokenHub 缺角色分治与审计完整度；相对 Portkey 缺缓存/条件路由/Prompt 管理/合规认证等控制层高阶能力。
+
+**距离「完备企业级 AI Gateway」约还需 2-3 个 Phase（3-6 个月）的持续投入**，其中 P0 的适配器能力建模与管理面鉴权是阻塞生产可用的必须项，应立即启动。

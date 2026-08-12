@@ -54,6 +54,15 @@ func (t *Transformer) TransformRequest(req *provider.ChatRequest) ([]byte, error
 		if req.MaxTokens != nil {
 			payload["max_tokens"] = *req.MaxTokens
 		}
+		if len(req.Tools) > 0 {
+			payload["tools"] = req.Tools
+		}
+		if req.ToolChoice != nil {
+			payload["tool_choice"] = req.ToolChoice
+		}
+		if req.ResponseFormat != nil {
+			payload["response_format"] = req.ResponseFormat
+		}
 	}
 
 	payload["model"] = modelToUse
@@ -90,8 +99,10 @@ type openAISSEChunk struct {
 	ID      string `json:"id"`
 	Choices []struct {
 		Delta struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
+			Role             string              `json:"role"`
+			Content          string              `json:"content"`
+			ReasoningContent string              `json:"reasoning_content"`
+			ToolCalls        []provider.ToolCall `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
@@ -127,7 +138,9 @@ func (t *Transformer) TransformStreamChunk(chunk []byte) (*provider.StreamEvent,
 
 	if len(sse.Choices) > 0 {
 		event.Content = sse.Choices[0].Delta.Content
+		event.ReasoningContent = sse.Choices[0].Delta.ReasoningContent
 		event.Role = sse.Choices[0].Delta.Role
+		event.ToolCalls = sse.Choices[0].Delta.ToolCalls
 	}
 
 	return event, nil
