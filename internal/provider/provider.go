@@ -13,6 +13,17 @@ const (
 	ProviderTypeAnthropic  ProviderType = "anthropic"
 	ProviderTypeGemini     ProviderType = "gemini"
 	ProviderTypeCompatible ProviderType = "openai-compatible"
+
+	// Domestic LLMs & Cloud Providers
+	ProviderTypeDeepSeek   ProviderType = "deepseek"
+	ProviderTypeKimi       ProviderType = "kimi"
+	ProviderTypeZhipu      ProviderType = "zhipu"
+	ProviderTypeQwen       ProviderType = "qwen"
+	ProviderTypeAzure      ProviderType = "azure"
+	ProviderTypeBedrock    ProviderType = "bedrock"
+	ProviderTypeQianfan    ProviderType = "qianfan"
+	ProviderTypeBailian    ProviderType = "bailian"
+	ProviderTypeVolcengine ProviderType = "volcengine"
 )
 
 type Usage struct {
@@ -22,17 +33,31 @@ type Usage struct {
 }
 
 type StreamEvent struct {
-	ID       string                 `json:"id,omitempty"`
-	Content  string                 `json:"content,omitempty"`
-	Role     string                 `json:"role,omitempty"`
-	Err      *normalize.GatewayError `json:"error,omitempty"`
-	Usage    *Usage                 `json:"usage,omitempty"` // Non-nil on stream finish or when usage chunk arrives
-	RawChunk []byte                 `json:"-"`               // Raw chunk bytes for passthrough
+	ID               string                  `json:"id,omitempty"`
+	Content          string                  `json:"content,omitempty"`
+	ReasoningContent string                  `json:"reasoning_content,omitempty"` // DeepSeek-R1 thinking tokens
+	Role             string                  `json:"role,omitempty"`
+	Err              *normalize.GatewayError `json:"error,omitempty"`
+	Usage            *Usage                  `json:"usage,omitempty"` // Non-nil on stream finish or when usage chunk arrives
+	RawChunk         []byte                  `json:"-"`               // Raw chunk bytes for passthrough
+}
+
+type ImageURL struct {
+	URL    string `json:"url"`
+	Detail string `json:"detail,omitempty"` // "auto", "low", "high"
+}
+
+type ContentPart struct {
+	Type     string    `json:"type"` // "text" or "image_url"
+	Text     string    `json:"text,omitempty"`
+	ImageURL *ImageURL `json:"image_url,omitempty"`
 }
 
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string        `json:"role"`
+	Content          string        `json:"content"`
+	ReasoningContent string        `json:"reasoning_content,omitempty"` // DeepSeek-R1 CoT
+	Parts            []ContentPart `json:"parts,omitempty"`             // Multimodal Vision parts
 }
 
 type ChatRequest struct {
@@ -77,6 +102,19 @@ type EmbeddingResponse struct {
 	Data   []EmbeddingData `json:"data"`
 	Model  string          `json:"model"`
 	Usage  Usage           `json:"usage"`
+}
+
+type AudioTranscriptionRequest struct {
+	Model       string  `json:"model"`
+	FileBytes   []byte  `json:"-"`
+	FileName    string  `json:"-"`
+	Language    string  `json:"language,omitempty"`
+	Prompt      string  `json:"prompt,omitempty"`
+	Temperature *float64 `json:"temperature,omitempty"`
+}
+
+type AudioTranscriptionResponse struct {
+	Text string `json:"text"`
 }
 
 type Provider interface {

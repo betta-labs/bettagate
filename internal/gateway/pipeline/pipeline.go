@@ -18,13 +18,15 @@ import (
 type ProviderLookupFunc func(providerID string) (provider.Provider, error)
 
 type DataPipeline struct {
-	piiEngine      pii.Engine
-	guardEngine    guardrail.Engine
-	resolver       routing.Resolver
-	providerLookup ProviderLookupFunc
-	metrics        *observability.Metrics
-	usageChan      chan *usage.UsageEvent
-	breakers       *routing.CircuitBreakerRegistry
+	piiEngine        pii.Engine
+	guardEngine      guardrail.Engine
+	resolver         routing.Resolver
+	providerLookup   ProviderLookupFunc
+	metrics          *observability.Metrics
+	usageChan        chan *usage.UsageEvent
+	breakers         *routing.CircuitBreakerRegistry
+	wrrSelector      *routing.SmoothWeightedSelector
+	prioritySelector *routing.PrioritySelector
 }
 
 func NewDataPipeline(
@@ -45,14 +47,35 @@ func NewDataPipeline(
 		breakers = routing.NewCircuitBreakerRegistry(routing.DefaultFailureThreshold, routing.DefaultCooldownDuration)
 	}
 	return &DataPipeline{
-		piiEngine:      piiEngine,
-		guardEngine:    guardrail.NewEngine(),
-		resolver:       resolver,
-		providerLookup: providerLookup,
-		metrics:        metrics,
-		usageChan:      usageChan,
-		breakers:       breakers,
+		piiEngine:        piiEngine,
+		guardEngine:      guardrail.NewEngine(),
+		resolver:         resolver,
+		providerLookup:   providerLookup,
+		metrics:          metrics,
+		usageChan:        usageChan,
+		breakers:         breakers,
+		wrrSelector:      routing.NewSmoothWeightedSelector(),
+		prioritySelector: &routing.PrioritySelector{},
 	}
+}
+
+func (p *DataPipeline) getOrderedTargets(route *routing.ResolvedRoute) []routing.RouteTarget {
+	if len(route.Targets) <= 1 {
+		return route.Targets
+	}
+	if route.Strategy == "weighted" || route.Strategy == "round_robin" {
+		primary, err := p.wrrSelector.SelectTarget(route.Targets, p.breakers)
+		if err == nil && primary != nil {
+			ordered := []routing.RouteTarget{*primary}
+			for _, t := range route.Targets {
+				if t.ProviderID != primary.ProviderID || t.ModelID != primary.ModelID {
+					ordered = append(ordered, t)
+				}
+			}
+			return ordered
+		}
+	}
+	return route.Targets
 }
 
 func (p *DataPipeline) GuardEngine() guardrail.Engine {
@@ -158,7 +181,7 @@ func (p *DataPipeline) ExecuteChat(
 	var lastErr error
 
 	// Step 4 & 5: Failover loop across ordered targets (Model Capability Is Sacred — same model only)
-	for targetIdx, target := range route.Targets {
+	for targetIdx, target := range p.getOrderedTargets(route) {
 		// Check circuit breaker
 		if !p.breakers.Get(target.ProviderID).IsAvailable() {
 			continue
@@ -300,7 +323,7 @@ func (p *DataPipeline) ExecuteChatStream(
 	var lastErr error
 
 	// Try targets until stream connection is successfully established
-	for _, target := range route.Targets {
+	for _, target := range p.getOrderedTargets(route) {
 		if !p.breakers.Get(target.ProviderID).IsAvailable() {
 			continue
 		}

@@ -19,6 +19,7 @@ type RouteTarget struct {
 }
 
 type ResolvedRoute struct {
+	OrgID      string           `json:"organization_id"`
 	MatchModel string           `json:"match_model"`
 	Strategy   routing.Strategy `json:"strategy"`
 	Targets    []RouteTarget    `json:"targets"`
@@ -73,6 +74,7 @@ func (r *MemoryResolver) RegisterRule(rule *routing.Rule, targets []RouteTarget)
 	})
 
 	orgRules[rule.MatchModel] = &ResolvedRoute{
+		OrgID:      rule.OrgID,
 		MatchModel: rule.MatchModel,
 		Strategy:   rule.Strategy,
 		Targets:    sortedTargets,
@@ -88,8 +90,10 @@ func (r *MemoryResolver) RegisterResolvedRoute(route *ResolvedRoute) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Use "*" as the org scope for single-tenant / wildcard routes.
-	orgID := "*"
+	orgID := route.OrgID
+	if orgID == "" {
+		orgID = "*"
+	}
 	orgRules, ok := r.rules[orgID]
 	if !ok {
 		orgRules = make(map[string]*ResolvedRoute)

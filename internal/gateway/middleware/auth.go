@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/betta-labs/bettagate/internal/auth"
 	domainAPIKey "github.com/betta-labs/bettagate/internal/domain/apikey"
@@ -61,6 +62,12 @@ func AuthMiddleware(lookup APIKeyLookupFunc) func(http.Handler) http.Handler {
 			if apiKey.Status != "active" {
 				normalize.WriteError(w, r, http.StatusUnauthorized,
 					"authentication_error", "API key is revoked or disabled", "revoked_api_key")
+				return
+			}
+
+			if apiKey.ExpiresAt != nil && time.Now().After(*apiKey.ExpiresAt) {
+				normalize.WriteError(w, r, http.StatusUnauthorized,
+					"authentication_error", "API key has expired", "api_key_expired")
 				return
 			}
 

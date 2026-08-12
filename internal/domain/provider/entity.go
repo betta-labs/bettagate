@@ -9,6 +9,17 @@ const (
 	ProviderAnthropic  ProviderType = "anthropic"
 	ProviderGemini     ProviderType = "gemini"
 	ProviderCompatible ProviderType = "openai-compatible"
+
+	// Domestic LLMs & Cloud Adapters
+	ProviderDeepSeek   ProviderType = "deepseek"
+	ProviderKimi       ProviderType = "kimi"
+	ProviderZhipu      ProviderType = "zhipu"
+	ProviderQwen       ProviderType = "qwen"
+	ProviderAzure      ProviderType = "azure"
+	ProviderBedrock    ProviderType = "bedrock"
+	ProviderQianfan    ProviderType = "qianfan"
+	ProviderBailian    ProviderType = "bailian"
+	ProviderVolcengine ProviderType = "volcengine"
 )
 
 type Provider struct {

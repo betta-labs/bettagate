@@ -142,15 +142,19 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 				continue
 			}
 
-			event, err := c.transformer.TransformStreamChunk(line)
-			if err != nil {
+			if event, err := c.transformer.TransformStreamChunk(line); err != nil {
 				gwErr := c.transformer.NormalizeError(http.StatusInternalServerError, []byte(err.Error()))
-				eventChan <- provider.StreamEvent{Err: gwErr}
+				select {
+				case eventChan <- provider.StreamEvent{Err: gwErr}:
+				case <-ctx.Done():
+				}
 				return
-			}
-
-			if event != nil {
-				eventChan <- *event
+			} else if event != nil {
+				select {
+				case eventChan <- *event:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}()

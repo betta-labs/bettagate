@@ -175,6 +175,20 @@ func New(cfg *config.Config) (*App, error) {
 	// --- Data Pipeline ---
 	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, metrics, usageChan, circuitBreakers)
 
+	// --- Start Async Usage Event Consumer Worker ---
+	go func() {
+		for ev := range usageChan {
+			if ev == nil {
+				continue
+			}
+			if usageRepo != nil {
+				if err := usageRepo.Insert(context.Background(), ev); err != nil {
+					log.Warn("async record usage event failed", logger.Err(err))
+				}
+			}
+		}
+	}()
+
 	// --- Auth Middleware ---
 	var authMiddleware func(http.Handler) http.Handler
 	if apikeyRepo != nil {
