@@ -105,3 +105,24 @@ func TestMemoryResolverListMatchModels(t *testing.T) {
 		t.Errorf("expected empty list for empty resolver, got %d", len(empty))
 	}
 }
+
+func TestMemoryResolverUnregisterRule(t *testing.T) {
+	resolver := NewMemoryResolver()
+	resolver.RegisterResolvedRoute(&ResolvedRoute{OrgID: "org-1", MatchModel: "gpt-4o", Targets: []RouteTarget{{ProviderID: "p1", ModelID: "m1"}}})
+	resolver.RegisterResolvedRoute(&ResolvedRoute{OrgID: "org-1", MatchModel: "deepseek-r1", Targets: []RouteTarget{{ProviderID: "p2", ModelID: "m2"}}})
+	resolver.RegisterResolvedRoute(&ResolvedRoute{OrgID: "*", MatchModel: "gpt-4o", Targets: []RouteTarget{{ProviderID: "p3", ModelID: "m3"}}})
+
+	// Removing an org-specific alias must make that alias unresolvable for the
+	// org (no fallback exists) while leaving other aliases untouched.
+	resolver.UnregisterRule("org-1", "deepseek-r1")
+	if _, err := resolver.Resolve(context.Background(), "org-1", "deepseek-r1"); err != normalize.ErrModelNotFound {
+		t.Errorf("expected ErrModelNotFound after unregister, got %v", err)
+	}
+	// gpt-4o still resolves for org-1 via the global wildcard rule.
+	if _, err := resolver.Resolve(context.Background(), "org-unknown", "gpt-4o"); err != nil {
+		t.Errorf("global alias should still resolve, got %v", err)
+	}
+	if _, err := resolver.Resolve(context.Background(), "org-1", "gpt-4o"); err != nil {
+		t.Errorf("org-1 gpt-4o should fall back to global rule, got %v", err)
+	}
+}

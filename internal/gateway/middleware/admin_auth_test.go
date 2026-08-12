@@ -127,3 +127,43 @@ func TestBearerTokenParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestRequireAdminMutation(t *testing.T) {
+	okHandler := func() http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})
+	}
+	mw := RequireAdminMutation(okHandler())
+
+	run := func(method, role string) int {
+		req := httptest.NewRequest(method, "/api/v1/providers", nil)
+		ctx := req.Context()
+		if role != "" {
+			ctx = WithAdminContext(ctx, "user-1", role)
+		}
+		rec := httptest.NewRecorder()
+		mw.ServeHTTP(rec, req.WithContext(ctx))
+		return rec.Code
+	}
+
+	if code := run(http.MethodGet, "viewer"); code != http.StatusOK {
+		t.Errorf("viewer GET: expected 200, got %d", code)
+	}
+	if code := run(http.MethodGet, "admin"); code != http.StatusOK {
+		t.Errorf("admin GET: expected 200, got %d", code)
+	}
+	if code := run(http.MethodPost, "viewer"); code != http.StatusForbidden {
+		t.Errorf("viewer POST: expected 403, got %d", code)
+	}
+	if code := run(http.MethodDelete, "viewer"); code != http.StatusForbidden {
+		t.Errorf("viewer DELETE: expected 403, got %d", code)
+	}
+	if code := run(http.MethodPost, "admin"); code != http.StatusOK {
+		t.Errorf("admin POST: expected 200, got %d", code)
+	}
+	// Unauthenticated (no role in context) must not mutate either.
+	if code := run(http.MethodPut, ""); code != http.StatusForbidden {
+		t.Errorf("unauthenticated PUT: expected 403, got %d", code)
+	}
+}

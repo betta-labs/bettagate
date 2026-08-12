@@ -51,6 +51,11 @@ func (s *Session) Restore(placeholder string) (string, bool) {
 
 type Engine interface {
 	Anonymize(text string) (string, *Session, error)
+	// AnonymizeInto anonymizes text using an existing session, so multiple
+	// parts of the same message share one placeholder mapping. This is needed
+	// to keep PII placeholders consistent between a message's Content view and
+	// its structured Parts while preserving all other message fields.
+	AnonymizeInto(text string, session *Session) (string, error)
 	Deanonymize(text string, session *Session) (string, error)
 }
 
@@ -72,6 +77,23 @@ func (e *NativeEngine) Anonymize(text string) (string, *Session, error) {
 	}
 
 	session := NewSession()
+	anonymized := e.anonymize(text, session)
+	return anonymized, session, nil
+}
+
+// AnonymizeInto anonymizes text into the provided session. The session must be
+// non-nil; callers typically create it once per logical message.
+func (e *NativeEngine) AnonymizeInto(text string, session *Session) (string, error) {
+	if session == nil {
+		return "", fmt.Errorf("pii: session is required")
+	}
+	if text == "" {
+		return "", nil
+	}
+	return e.anonymize(text, session), nil
+}
+
+func (e *NativeEngine) anonymize(text string, session *Session) string {
 	anonymized := text
 
 	for _, rule := range e.rules {
@@ -82,7 +104,7 @@ func (e *NativeEngine) Anonymize(text string) (string, *Session, error) {
 		}
 	}
 
-	return anonymized, session, nil
+	return anonymized
 }
 
 // Deanonymize restores anonymized placeholders in response text back to original secret values using Session.

@@ -60,11 +60,11 @@ Client Request
 | Capability | Detail |
 |------------|--------|
 | **OpenAI Compatibility** | Full `/v1/chat/completions` (streaming SSE + non-streaming), `/v1/embeddings` (RAG vectors), and `/v1/models` support |
-| **Provider Adapters** | Native OpenAI, Anthropic Messages API, Google Gemini `generateContent` / `embedContent`, and OpenAI-Compatible (DeepSeek, Ollama, vLLM) |
+| **Provider Adapters** | Native OpenAI (tool calls + vision), Anthropic Messages API (tool use + vision + streaming tool events), Google Gemini (function calling + vision), DeepSeek, and OpenAI-Compatible upstreams; plus Azure OpenAI, AWS Bedrock, Qwen, Zhipu, Kimi, Qianfan, Bailian, Volcengine |
 | **Same-Model Failover** | Automatic rotation across provider targets for identical models; zero silent model degradation |
-| **Distributed Circuit & Rate Limiting** | Redis-backed sliding window RPM limiter and shared circuit state with graceful in-memory fallback |
-| **Monthly Budget Quotas** | Soft (80% warning header) and Hard (100% block) financial control guardrails per Organization |
-| **Prompt Injection Guardrails** | Built-in heuristic jailbreak defense (DAN, system prompt leak) with `block`, `log`, and `sanitize` actions |
+| **Distributed Rate Limiting** | Redis-backed sliding window RPM limiter with graceful in-memory fallback; per-instance 3-state circuit breaker with health probing |
+| **Monthly Budget Quotas** | Per-Organization budgets via `/api/v1/budgets` (Soft 80% warning header + Hard 100% block), backed by model-price cost estimation on every usage event |
+| **Prompt Injection Guardrails** | Built-in heuristic jailbreak defense (DAN, system prompt leak) plus persisted custom rules, applied on **both** streaming and non-streaming paths with `block`, `log`, and `sanitize` actions |
 | **Enterprise SSO Login** | Single Sign-On via GitHub, Google, and Custom OIDC with Just-In-Time (JIT) user provisioning and JWT cookies |
 | **Webhook Notifications** | HMAC-SHA256 signed real-time Webhook alert engine with exponential backoff retries |
 | **Web Dashboard Console** | Modern Next.js 14 Dark Mode GUI for Providers, API Keys, Routing Rules, Models, Guardrails, Webhooks, and Usage Audit |

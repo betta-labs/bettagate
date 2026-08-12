@@ -89,6 +89,7 @@ func New(cfg *config.Config) (*App, error) {
 	var userRepo *repoPostgres.UserRepository
 	var guardrailRepo *repoPostgres.GuardrailRepository
 	var webhookRepo *repoPostgres.WebhookRepository
+	var budgetRepo *repoPostgres.BudgetRepository
 
 	webhookDispatcher := webhook.NewAsyncDispatcher()
 
@@ -102,6 +103,7 @@ func New(cfg *config.Config) (*App, error) {
 		userRepo = repoPostgres.NewUserRepository(dbPool)
 		guardrailRepo = repoPostgres.NewGuardrailRepository(dbPool)
 		webhookRepo = repoPostgres.NewWebhookRepository(dbPool)
+		budgetRepo = repoPostgres.NewBudgetRepository(dbPool)
 
 		eps, _ := webhookRepo.ListAll(context.Background())
 		for _, ep := range eps {
@@ -173,8 +175,88 @@ func New(cfg *config.Config) (*App, error) {
 		}
 	}
 
+	// --- Model price cache (per-1M-token) for usage cost estimation ---
+	type modelPriceEntry struct {
+		inputPrice  float64
+		outputPrice float64
+		cachedAt    time.Time
+	}
+	const priceCacheTTL = 5 * time.Minute
+	modelPrices := make(map[string]modelPriceEntry)
+	var modelPricesMu sync.RWMutex
+
+	priceLookup := func(ctx context.Context, modelID string) (float64, float64, bool) {
+		if modelRepo == nil || modelID == "" {
+			return 0, 0, false
+		}
+		modelPricesMu.RLock()
+		e, ok := modelPrices[modelID]
+		modelPricesMu.RUnlock()
+		if ok && time.Since(e.cachedAt) < priceCacheTTL {
+			return e.inputPrice, e.outputPrice, true
+		}
+
+		m, err := modelRepo.GetByID(ctx, modelID)
+		if err != nil || m == nil || m.InputPrice == nil || m.OutputPrice == nil {
+			return 0, 0, false
+		}
+		e = modelPriceEntry{inputPrice: *m.InputPrice, outputPrice: *m.OutputPrice, cachedAt: time.Now()}
+		modelPricesMu.Lock()
+		modelPrices[modelID] = e
+		modelPricesMu.Unlock()
+		return e.inputPrice, e.outputPrice, true
+	}
+
+	// --- Org budget cache (data-plane hot path) ---
+	type budgetCacheEntry struct {
+		budget    float64
+		softRatio float64
+		cachedAt  time.Time
+	}
+	const budgetCacheTTL = 30 * time.Second
+	budgetCache := make(map[string]budgetCacheEntry)
+	var budgetCacheMu sync.Mutex
+
+	loadBudget := func(orgID string) (*float64, *float64, bool) {
+		if budgetRepo == nil || orgID == "" || orgID == "*" {
+			return nil, nil, false
+		}
+		budgetCacheMu.Lock()
+		defer budgetCacheMu.Unlock()
+		if e, ok := budgetCache[orgID]; ok && time.Since(e.cachedAt) < budgetCacheTTL {
+			return &e.budget, &e.softRatio, true
+		}
+		b, err := budgetRepo.GetByOrgID(context.Background(), orgID)
+		if err != nil || b == nil || b.Status != "active" {
+			return nil, nil, false
+		}
+		e := budgetCacheEntry{budget: b.MonthlyLimit, softRatio: b.SoftRatio, cachedAt: time.Now()}
+		budgetCache[orgID] = e
+		return &e.budget, &e.softRatio, true
+	}
+	invalidateBudgetCache := func(orgID string) {
+		budgetCacheMu.Lock()
+		delete(budgetCache, orgID)
+		budgetCacheMu.Unlock()
+	}
+
 	// --- Data Pipeline ---
-	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, metrics, usageChan, circuitBreakers)
+	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, metrics, usageChan, circuitBreakers, priceLookup)
+
+	// Load persisted guardrail rules into the in-memory engine so custom rules
+	// survive restarts (previously they only lived until the process exited).
+	if guardrailRepo != nil {
+		if rules, loadErr := guardrailRepo.ListAll(context.Background()); loadErr == nil {
+			for _, rule := range rules {
+				if rule != nil && rule.Status == "active" {
+					dataPipeline.GuardEngine().AddRule(rule)
+				}
+			}
+			log.Info("guardrail rules loaded from database", logger.Int("count", len(rules)))
+		} else {
+			log.Warn("could not load guardrail rules from DB at startup", logger.Err(loadErr))
+		}
+	}
 
 	// --- Start Async Usage Event Consumer Worker ---
 	go func() {
@@ -201,14 +283,25 @@ func New(cfg *config.Config) (*App, error) {
 
 	// --- Rate Limit & Quota Middleware ---
 	var rateLimiter gwMiddleware.RateLimiter = gwMiddleware.NewMemoryRateLimiter(600)
-	if redisAddr := os.Getenv("BG_REDIS_ADDR"); redisAddr != "" {
-		log.Info("using Redis distributed rate limiting and circuit store", logger.String("redis_addr", redisAddr))
+	redisAddr := os.Getenv("BG_REDIS_ADDR")
+	if redisAddr == "" {
+		redisAddr = os.Getenv("BG_REDIS_URL")
+	}
+	if redisAddr == "" && cfg.Redis.URL != "" && cfg.Redis.URL != "redis://localhost:6379" {
+		redisAddr = cfg.Redis.URL
+	}
+	if redisAddr != "" {
+		log.Info("using Redis distributed rate limiting", logger.String("redis_addr", redisAddr))
 		rateLimiter = routing.NewRedisDistributedStore(redisAddr, 600)
 	}
 
 	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(orgID string) (*float64, *float64, float64, error) {
-		if usageRepo == nil {
+		monthlyBudget, softRatio, ok := loadBudget(orgID)
+		if !ok {
 			return nil, nil, 0, nil
+		}
+		if usageRepo == nil {
+			return monthlyBudget, softRatio, 0, nil
 		}
 		now := time.Now()
 		startOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -216,9 +309,9 @@ func New(cfg *config.Config) (*App, error) {
 
 		summary, err := usageRepo.GetSummary(context.Background(), orgID, startOfMonth, endOfMonth)
 		if err != nil || summary == nil {
-			return nil, nil, 0, err
+			return monthlyBudget, softRatio, 0, nil
 		}
-		return nil, nil, summary.TotalCost, nil
+		return monthlyBudget, softRatio, summary.TotalCost, nil
 	})
 
 	// --- Data Plane Router (:8080) ---
@@ -325,13 +418,29 @@ func New(cfg *config.Config) (*App, error) {
 			routingH := serverHandler.NewRoutingHandler(routingRepo, resolver)
 			usageH := serverHandler.NewUsageHandler(usageRepo)
 			modelH := serverHandler.NewModelHandler(modelRepo)
+			orgH := serverHandler.NewOrganizationHandler(repoPostgres.NewOrganizationRepository(dbPool))
+			appH := serverHandler.NewApplicationHandler(repoPostgres.NewApplicationRepository(dbPool))
 
 			guardrailH := serverHandler.NewGuardrailHandler(guardrailRepo, dataPipeline.GuardEngine())
 			webhookH := serverHandler.NewWebhookHandler(webhookRepo, webhookDispatcher)
+			budgetH := serverHandler.NewBudgetHandler(budgetRepo, invalidateBudgetCache)
 
 			// Protected management routes.
 			r.Group(func(r chi.Router) {
 				r.Use(adminAuth)
+				r.Use(gwMiddleware.RequireAdminMutation)
+
+				r.Get("/organizations", orgH.List)
+				r.Get("/organizations/{id}", orgH.GetByID)
+				r.Post("/organizations", orgH.Create)
+				r.Put("/organizations/{id}", orgH.Update)
+				r.Delete("/organizations/{id}", orgH.Delete)
+
+				r.Get("/applications", appH.List)
+				r.Get("/applications/{id}", appH.GetByID)
+				r.Post("/applications", appH.Create)
+				r.Put("/applications/{id}", appH.Update)
+				r.Delete("/applications/{id}", appH.Delete)
 
 				r.Post("/providers", providerH.Create)
 				r.Get("/providers", providerH.List)
@@ -346,6 +455,7 @@ func New(cfg *config.Config) (*App, error) {
 				r.Post("/routing/rules", routingH.Create)
 				r.Get("/routing/rules", routingH.List)
 				r.Get("/routing/rules/{id}", routingH.GetByID)
+				r.Put("/routing/rules/{id}", routingH.Update)
 				r.Delete("/routing/rules/{id}", routingH.Delete)
 
 				r.Post("/models", modelH.Create)
@@ -363,6 +473,10 @@ func New(cfg *config.Config) (*App, error) {
 
 				r.Get("/usage/summary", usageH.GetSummary)
 				r.Get("/usage/requests", usageH.GetEvents)
+
+				r.Get("/budgets", budgetH.Get)
+				r.Put("/budgets", budgetH.Upsert)
+				r.Delete("/budgets", budgetH.Delete)
 			})
 		}
 	})

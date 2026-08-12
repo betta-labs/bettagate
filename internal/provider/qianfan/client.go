@@ -18,23 +18,28 @@ import (
 type Client struct {
 	id         string
 	name       string
+	baseURL    string
 	apiKey     string // AccessToken or API_Key:Secret_Key
 	httpClient *http.Client
 }
 
 func NewClient(id, name, baseURL, apiKey string) *Client {
+	if baseURL == "" {
+		baseURL = "https://aip.baidubce.com"
+	}
 	return &Client{
-		id:     id,
-		name:   name,
-		apiKey: apiKey,
+		id:      id,
+		name:    name,
+		baseURL: strings.TrimSuffix(baseURL, "/"),
+		apiKey:  apiKey,
 		httpClient: &http.Client{
 			Timeout: 120 * time.Second,
 		},
 	}
 }
 
-func (c *Client) ID() string { return c.id }
-func (c *Client) Name() string { return c.name }
+func (c *Client) ID() string                  { return c.id }
+func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeQianfan }
 
 type qianfanMessage struct {
@@ -80,7 +85,7 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 		return nil, fmt.Errorf("qianfan: marshal request failed: %w", err)
 	}
 
-	url := fmt.Sprintf("https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/%s?access_token=%s", model, c.apiKey)
+	url := fmt.Sprintf("%s/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/%s?access_token=%s", c.baseURL, model, c.apiKey)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("qianfan: create request failed: %w", err)
@@ -162,7 +167,7 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 		return nil, fmt.Errorf("qianfan: marshal stream request failed: %w", err)
 	}
 
-	url := fmt.Sprintf("https://aip.baidubce.com/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/%s?access_token=%s", model, c.apiKey)
+	url := fmt.Sprintf("%s/rpc/2.0/ai_custom/v1/wenxinworkshop/chat/%s?access_token=%s", c.baseURL, model, c.apiKey)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("qianfan: create stream request failed: %w", err)

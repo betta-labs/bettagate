@@ -93,3 +93,37 @@ func TestNoPIIText(t *testing.T) {
 		t.Errorf("expected restored text to equal prompt. Got: %s", restored)
 	}
 }
+
+func TestAnonymizeInto_SharedSession(t *testing.T) {
+	engine := NewNativeEngine()
+	session := NewSession()
+
+	content, err := engine.AnonymizeInto("Contact alice@example.com", session)
+	if err != nil {
+		t.Fatalf("AnonymizeInto failed: %v", err)
+	}
+	if !strings.Contains(content, "[EMAIL_1]") {
+		t.Fatalf("expected [EMAIL_1] in content, got %q", content)
+	}
+
+	// A second part containing the same secret must reuse the same placeholder
+	// instead of creating [EMAIL_2].
+	part, err := engine.AnonymizeInto("also reach alice@example.com", session)
+	if err != nil {
+		t.Fatalf("AnonymizeInto (part) failed: %v", err)
+	}
+	if strings.Contains(part, "[EMAIL_2]") {
+		t.Errorf("expected placeholder reuse, got %q", part)
+	}
+	if !strings.Contains(part, "[EMAIL_1]") {
+		t.Errorf("expected [EMAIL_1] in part, got %q", part)
+	}
+
+	restored, err := engine.Deanonymize("Sent mail to [EMAIL_1]", session)
+	if err != nil {
+		t.Fatalf("Deanonymize failed: %v", err)
+	}
+	if restored != "Sent mail to alice@example.com" {
+		t.Errorf("restore mismatch: %q", restored)
+	}
+}

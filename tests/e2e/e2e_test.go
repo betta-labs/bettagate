@@ -2,28 +2,101 @@ package e2e
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
-	"github.com/betta-labs/bettagate/internal/app"
-	"github.com/betta-labs/bettagate/internal/config"
+	"github.com/betta-labs/bettagate/internal/auth"
+	domainAPIKey "github.com/betta-labs/bettagate/internal/domain/apikey"
+	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
+	gwHandler "github.com/betta-labs/bettagate/internal/gateway/handler"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
+	"github.com/betta-labs/bettagate/internal/gateway/pipeline"
+	"github.com/betta-labs/bettagate/internal/provider"
+	"github.com/betta-labs/bettagate/internal/provider/openai"
 	"github.com/betta-labs/bettagate/internal/routing"
 )
 
-func mockUpstreamOpenAI(statusCode int, responseBody string) *httptest.Server {
+const testRawKey = "sk-betta-e2e-test-key-123"
+
+// buildGateway mirrors the data-plane wiring in internal/app/app.go: real
+// auth (SHA-256 hash lookup), rate limit, quota, and the full 7-step pipeline
+// in front of a mock upstream. Requests must pass the same checks a production
+// BettaGate request would.
+func buildGateway(t *testing.T, upstream *httptest.Server, priceLookup pipeline.PriceLookupFunc) (*httptest.Server, chan *domainUsage.UsageEvent) {
+	t.Helper()
+
+	resolver := routing.NewMemoryResolver()
+	resolver.RegisterResolvedRoute(&routing.ResolvedRoute{
+		MatchModel: "gpt-4o",
+		Strategy:   "failover",
+		Targets: []routing.RouteTarget{
+			{ProviderID: "prov-e2e-1", ModelID: "m-gpt-4o", UpstreamModel: "gpt-4o"},
+		},
+	})
+
+	providerLookup := func(providerID string) (provider.Provider, error) {
+		if providerID != "prov-e2e-1" {
+			return nil, fmt.Errorf("unknown provider %q", providerID)
+		}
+		return openai.NewClient(providerID, "E2E-OpenAI", upstream.URL, "mock-key", nil), nil
+	}
+
+	usageChan := make(chan *domainUsage.UsageEvent, 16)
+	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, nil, usageChan, nil, priceLookup)
+	chatHandler := &gwHandler.PipelineChatHandler{Pipeline: dataPipeline}
+
+	keyHash := auth.HashAPIKey(testRawKey)
+	apikeyLookup := func(ctx context.Context, hash string) (*domainAPIKey.APIKey, error) {
+		if hash != keyHash {
+			return nil, nil
+		}
+		return &domainAPIKey.APIKey{
+			ID:     "key-e2e-1",
+			OrgID:  "00000000-0000-0000-0000-000000000001",
+			Status: "active",
+		}, nil
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/chat/completions", chatHandler.ChatCompletions)
+	mux.HandleFunc("/v1/embeddings", chatHandler.Embeddings)
+
+	handler := gwMiddleware.AuthMiddleware(apikeyLookup)(
+		gwMiddleware.RateLimitMiddleware(gwMiddleware.NewMemoryRateLimiter(600))(
+			gwMiddleware.QuotaMiddleware(func(string) (*float64, *float64, float64, error) {
+				return nil, nil, 0, nil
+			})(mux),
+		),
+	)
+
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	return srv, usageChan
+}
+
+func mockUpstreamOpenAI(statusCode int, responseBody string, requestCount *int32) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requestCount != nil {
+			atomic.AddInt32(requestCount, 1)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		_, _ = w.Write([]byte(responseBody))
 	}))
 }
 
-func mockUpstreamOpenAIStream(statusCode int, chunks []string) *httptest.Server {
+func mockUpstreamOpenAIStream(statusCode int, chunks []string, requestCount *int32) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requestCount != nil {
+			atomic.AddInt32(requestCount, 1)
+		}
 		if statusCode != http.StatusOK {
 			w.WriteHeader(statusCode)
 			_, _ = w.Write([]byte(`{"error":{"message":"stream upstream error"}}`))
@@ -65,74 +138,80 @@ const mockResponseJSON = `{
   }
 }`
 
-func TestE2E_NonStreaming_ChatCompletions(t *testing.T) {
-	upstream := mockUpstreamOpenAI(200, mockResponseJSON)
-	defer upstream.Close()
-
-	cfg := config.DefaultConfig()
-	cfg.Database.URL = "" // In-memory mode
-	cfg.Server.GatewayAddr = ":0"
-	cfg.Server.AdminAddr = ":0"
-
-	application, err := app.New(cfg)
-	if err != nil {
-		t.Fatalf("failed to create app: %v", err)
-	}
-	_ = application
-
-	// Verify mock upstream contract directly through HTTP client
-	client := &http.Client{}
-	reqBody := `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`
-	req, err := http.NewRequest("POST", upstream.URL+"/chat/completions", strings.NewReader(reqBody))
+func doChat(t *testing.T, gatewayURL, apiKey, body string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest("POST", gatewayURL+"/v1/chat/completions", strings.NewReader(body))
 	if err != nil {
 		t.Fatalf("failed to build request: %v", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("outbound request failed: %v", err)
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("gateway request failed: %v", err)
+	}
+	return resp
+}
+
+func TestE2E_NonStreaming_ChatCompletions(t *testing.T) {
+	var upstreamCount int32
+	upstream := mockUpstreamOpenAI(200, mockResponseJSON, &upstreamCount)
+	defer upstream.Close()
+
+	gateway, usageChan := buildGateway(t, upstream, nil)
+
+	resp := doChat(t, gateway.URL, testRawKey, `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		t.Errorf("expected 200 OK, got %d", resp.StatusCode)
+		t.Fatalf("expected 200 OK, got %d", resp.StatusCode)
 	}
 
 	var body map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("failed to decode response: %v", err)
+		t.Fatalf("failed to decode gateway response: %v", err)
 	}
 	if body["id"] != "chatcmpl-e2e-123" {
 		t.Errorf("unexpected response id: %v", body["id"])
 	}
+	if upstreamCount == 0 {
+		t.Errorf("request never reached upstream mock — gateway did not proxy the call")
+	}
+
+	select {
+	case evt := <-usageChan:
+		if evt.OrgID == "" || evt.TotalTokens != 15 {
+			t.Errorf("unexpected usage event: org=%q tokens=%d", evt.OrgID, evt.TotalTokens)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatalf("timeout waiting for usage event")
+	}
 }
 
 func TestE2E_Streaming_ChatCompletions(t *testing.T) {
+	var upstreamCount int32
 	upstream := mockUpstreamOpenAIStream(200, []string{
 		`{"id":"c1","choices":[{"delta":{"content":"E2E Stream"}}]}`,
-	})
+	}, &upstreamCount)
 	defer upstream.Close()
 
-	client := &http.Client{}
-	reqBody := `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hello"}]}`
-	req, _ := http.NewRequest("POST", upstream.URL+"/chat/completions", strings.NewReader(reqBody))
-	req.Header.Set("Content-Type", "application/json")
+	gateway, _ := buildGateway(t, upstream, nil)
 
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatalf("stream request failed: %v", err)
-	}
+	resp := doChat(t, gateway.URL, testRawKey, `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hello"}]}`)
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("expected status 200, got %d", resp.StatusCode)
 	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Errorf("expected SSE content type, got %q", ct)
+	}
 
 	scanner := bufio.NewScanner(resp.Body)
 	receivedDone := false
 	hasContent := false
-
 	for scanner.Scan() {
 		line := scanner.Text()
 		if strings.Contains(line, "E2E Stream") {
@@ -149,23 +228,65 @@ func TestE2E_Streaming_ChatCompletions(t *testing.T) {
 	if !receivedDone {
 		t.Errorf("expected stream to end with '[DONE]'")
 	}
+	if upstreamCount == 0 {
+		t.Errorf("stream request never reached upstream mock")
+	}
 }
 
-func TestE2E_Failover_Retry_Classification(t *testing.T) {
-	// Verify retry classification helpers in routing package
-	if !routing.IsRetryable(502) {
-		t.Errorf("502 must be retryable")
+func TestE2E_UsageEvent_CarriesEstimatedCost(t *testing.T) {
+	upstream := mockUpstreamOpenAI(200, mockResponseJSON, nil)
+	defer upstream.Close()
+
+	// gpt-4o-ish pricing: $3 / 1M input, $15 / 1M output.
+	priceLookup := func(_ context.Context, modelID string) (float64, float64, bool) {
+		if modelID != "m-gpt-4o" {
+			return 0, 0, false
+		}
+		return 3.0, 15.0, true
 	}
-	if !routing.IsRetryable(503) {
-		t.Errorf("503 must be retryable")
+
+	gateway, usageChan := buildGateway(t, upstream, priceLookup)
+	resp := doChat(t, gateway.URL, testRawKey, `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", resp.StatusCode)
 	}
-	if !routing.IsRetryable(429) {
-		t.Errorf("429 must be retryable")
+
+	select {
+	case evt := <-usageChan:
+		if evt.EstimatedCost == nil {
+			t.Fatalf("expected estimated_cost to be set")
+		}
+		want := 10.0/1_000_000.0*3.0 + 5.0/1_000_000.0*15.0
+		if *evt.EstimatedCost-want > 1e-12 {
+			t.Errorf("estimated cost = %v, want %v", *evt.EstimatedCost, want)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatalf("timeout waiting for usage event")
 	}
-	if routing.IsRetryable(400) {
-		t.Errorf("400 must NOT be retryable")
+}
+
+func TestE2E_Unauthorized_Rejected(t *testing.T) {
+	upstream := mockUpstreamOpenAI(200, mockResponseJSON, nil)
+	defer upstream.Close()
+
+	gateway, _ := buildGateway(t, upstream, nil)
+
+	resp := doChat(t, gateway.URL, "", `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without API key, got %d", resp.StatusCode)
 	}
-	if routing.IsRetryable(401) {
-		t.Errorf("401 must NOT be retryable")
+}
+
+func TestE2E_UnknownKey_Rejected(t *testing.T) {
+	upstream := mockUpstreamOpenAI(200, mockResponseJSON, nil)
+	defer upstream.Close()
+
+	gateway, _ := buildGateway(t, upstream, nil)
+	resp := doChat(t, gateway.URL, "sk-betta-wrong-key-999999", `{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unknown API key, got %d", resp.StatusCode)
 	}
 }

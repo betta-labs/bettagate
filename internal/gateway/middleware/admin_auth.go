@@ -93,6 +93,26 @@ func AdminRoleFromContext(ctx context.Context) string {
 	return ""
 }
 
+// RequireAdminMutation enforces role-based access on the control plane:
+// authenticated users with the "viewer" role may read (GET/HEAD/OPTIONS),
+// while mutating operations (POST/PUT/PATCH/DELETE) require the "admin" role.
+// This runs after AdminAuthMiddleware so the role is always populated.
+func RequireAdminMutation(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next.ServeHTTP(w, r)
+			return
+		}
+		if AdminRoleFromContext(r.Context()) != "admin" {
+			normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+				"admin role required for this operation", "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // bearerToken extracts a trimmed Bearer token from the Authorization header.
 func bearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")

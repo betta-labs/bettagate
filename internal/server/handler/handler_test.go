@@ -48,3 +48,29 @@ func TestRoutingHandlerRequestValidation(t *testing.T) {
 		t.Errorf("expected status 400 Bad Request for empty body, got %d", res.StatusCode)
 	}
 }
+
+func TestOrganizationHandlerRequestValidation(t *testing.T) {
+	h := NewOrganizationHandler(nil)
+
+	req := httptest.NewRequest("POST", "/api/v1/organizations", bytes.NewReader([]byte("{}")))
+	rec := httptest.NewRecorder()
+	h.Create(rec, req)
+
+	res := rec.Result()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("expected status 400 for empty body, got %d", res.StatusCode)
+	}
+}
+
+func TestApplicationHandlerRequestValidation(t *testing.T) {
+	h := NewApplicationHandler(nil)
+
+	req := httptest.NewRequest("POST", "/api/v1/applications", bytes.NewReader([]byte("{}")))
+	rec := httptest.NewRecorder()
+	h.Create(rec, req)
+
+	res := rec.Result()
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("expected status 400 for empty body, got %d", res.StatusCode)
+	}
+}

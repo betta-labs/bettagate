@@ -44,7 +44,7 @@ func (t *Transformer) TransformRequest(req *provider.ChatRequest) ([]byte, error
 		}
 	} else {
 		payload = make(map[string]interface{})
-		payload["messages"] = req.Messages
+		payload["messages"] = t.buildMessages(req.Messages)
 		if req.Temperature != nil {
 			payload["temperature"] = *req.Temperature
 		}
@@ -81,6 +81,49 @@ func (t *Transformer) TransformRequest(req *provider.ChatRequest) ([]byte, error
 	}
 
 	return json.Marshal(payload)
+}
+
+// buildMessages serializes normalized messages into OpenAI wire format,
+// preserving multimodal content parts, tool calls, tool_call_id and name.
+// The normalized model keeps Content as a plain string for providers that only
+// accept text; when Parts are present they are emitted as the content array so
+// vision payloads survive the gateway intact.
+func (t *Transformer) buildMessages(msgs []provider.ChatMessage) []map[string]any {
+	out := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		msg := map[string]any{"role": m.Role}
+
+		if len(m.Parts) > 0 {
+			parts := make([]map[string]any, 0, len(m.Parts))
+			for _, p := range m.Parts {
+				switch {
+				case p.Type == "image_url" && p.ImageURL != nil:
+					img := map[string]any{"url": p.ImageURL.URL}
+					if p.ImageURL.Detail != "" {
+						img["detail"] = p.ImageURL.Detail
+					}
+					parts = append(parts, map[string]any{"type": "image_url", "image_url": img})
+				default:
+					parts = append(parts, map[string]any{"type": "text", "text": p.Text})
+				}
+			}
+			msg["content"] = parts
+		} else {
+			msg["content"] = m.Content
+		}
+
+		if len(m.ToolCalls) > 0 {
+			msg["tool_calls"] = m.ToolCalls
+		}
+		if m.ToolCallID != "" {
+			msg["tool_call_id"] = m.ToolCallID
+		}
+		if m.Name != "" {
+			msg["name"] = m.Name
+		}
+		out = append(out, msg)
+	}
+	return out
 }
 
 func (t *Transformer) TransformResponse(respBody []byte, statusCode int) (*provider.ChatResponse, error) {

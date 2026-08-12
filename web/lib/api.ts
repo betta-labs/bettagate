@@ -136,6 +136,34 @@ export interface WebhookEndpoint {
   created_at: string;
 }
 
+export interface Budget {
+  id: string;
+  organization_id: string;
+  monthly_limit_usd: number;
+  soft_ratio: number;
+  status: 'active' | 'disabled';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  status: 'active' | 'disabled';
+  created_at: string;
+}
+
+export interface Application {
+  id: string;
+  organization_id: string;
+  name: string;
+  type?: string;
+  description?: string;
+  status: 'active' | 'disabled';
+  created_at: string;
+}
+
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
 
 export const api = {
@@ -181,6 +209,17 @@ export const api = {
   deleteWebhook: (id: string) => request<{ status: string }>(`/webhooks/${id}`, { method: 'DELETE' }),
   testWebhook: (w: { url: string; secret?: string }) =>
     request<{ status: string; url: string }>('/webhooks/test', { method: 'POST', body: JSON.stringify(w) }),
+
+  // Budgets
+  getBudget: (orgID = DEFAULT_ORG_ID) => request<Budget | { data: Budget[] }>(`/budgets?organization_id=${orgID}`),
+  setBudget: (b: { organization_id?: string; monthly_limit_usd: number; soft_ratio?: number; status?: string }) =>
+    request<Budget>('/budgets', { method: 'PUT', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...b }) }),
+  deleteBudget: (orgID = DEFAULT_ORG_ID) =>
+    request<{ status: string }>(`/budgets?organization_id=${orgID}`, { method: 'DELETE' }),
+
+  // Organizations & Applications
+  getOrganizations: () => request<{ data: Organization[] }>('/organizations').then(r => r.data || []),
+  getApplications: () => request<{ data: Application[] }>('/applications').then(r => r.data || []),
 
   // Usage & Logs
   getUsageSummary: () => request<UsageSummary>('/usage/summary?organization_id=*'),

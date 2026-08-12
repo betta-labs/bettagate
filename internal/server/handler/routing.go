@@ -127,10 +127,103 @@ func (h *RoutingHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Resolve the rule first so the in-memory resolver can be invalidated for
+	// the exact (org, match_model) key after the DB row is gone.
+	var orgID, matchModel string
+	if h.repo != nil {
+		if existing, err := h.repo.GetByID(r.Context(), ruleID); err == nil && existing != nil {
+			orgID = existing.OrgID
+			matchModel = existing.MatchModel
+		}
+	}
+
 	if err := h.repo.Delete(r.Context(), ruleID); err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "delete_failed")
 		return
 	}
 
+	if h.resolver != nil && matchModel != "" {
+		h.resolver.UnregisterRule(orgID, matchModel)
+	}
+
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted", "id": ruleID})
+}
+
+type updateRoutingRuleRequest struct {
+	OrgID      string                 `json:"organization_id,omitempty"`
+	Name       *string                `json:"name,omitempty"`
+	MatchModel string                 `json:"match_model"`
+	Strategy   domainRouting.Strategy `json:"strategy"`
+	Targets    []domainRouting.Target `json:"targets"`
+	Status     string                 `json:"status,omitempty"`
+}
+
+func (h *RoutingHandler) Update(w http.ResponseWriter, r *http.Request) {
+	ruleID := chi.URLParam(r, "id")
+	if ruleID == "" {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "id parameter is required", "missing_id")
+		return
+	}
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "routing repository unavailable", "unavailable")
+		return
+	}
+
+	var req updateRoutingRuleRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
+		return
+	}
+	if req.MatchModel == "" || len(req.Targets) == 0 {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "match_model and targets are required", "missing_parameters")
+		return
+	}
+
+	existing, err := h.repo.GetByID(r.Context(), ruleID)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "routing rule not found", "not_found")
+		return
+	}
+	if req.OrgID == "" {
+		req.OrgID = existing.OrgID
+	}
+	if req.Strategy == "" {
+		req.Strategy = existing.Strategy
+	}
+	if req.Status == "" {
+		req.Status = existing.Status
+	}
+
+	rule := &domainRouting.Rule{
+		ID:         ruleID,
+		OrgID:      req.OrgID,
+		Name:       req.Name,
+		MatchModel: req.MatchModel,
+		Strategy:   req.Strategy,
+		Targets:    req.Targets,
+		Status:     req.Status,
+	}
+
+	if err := h.repo.Update(r.Context(), rule); err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "update_failed")
+		return
+	}
+
+	// Hot reload: remove the previous in-memory route, then register the new one.
+	if h.resolver != nil {
+		h.resolver.UnregisterRule(existing.OrgID, existing.MatchModel)
+		routeTargets := make([]routing.RouteTarget, len(req.Targets))
+		for i, t := range req.Targets {
+			routeTargets[i] = routing.RouteTarget{
+				ProviderID:    t.ProviderID,
+				ModelID:       t.ModelID,
+				UpstreamModel: t.ModelID,
+				Priority:      t.Priority,
+				Weight:        t.Weight,
+			}
+		}
+		h.resolver.RegisterRule(rule, routeTargets)
+	}
+
+	normalize.WriteJSON(w, http.StatusOK, rule)
 }

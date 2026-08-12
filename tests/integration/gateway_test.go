@@ -38,7 +38,7 @@ func setupMockGateway(targets []routing.RouteTarget, mockServers map[string]*htt
 
 	usageChan := make(chan *domainUsage.UsageEvent, 100)
 	breakers := routing.NewCircuitBreakerRegistry(3, routing.DefaultCooldownDuration)
-	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, nil, usageChan, breakers)
+	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, nil, usageChan, breakers, nil)
 
 	chatHandler := &gwHandler.PipelineChatHandler{
 		Pipeline: dataPipeline,
@@ -301,7 +301,7 @@ func TestEmbeddings_Success(t *testing.T) {
 		return openai.NewClient(providerID, providerID, srv.URL, "mock-key", nil), nil
 	}
 
-	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, nil, nil, nil)
+	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, nil, nil, nil, nil)
 	chatHandler := &gwHandler.PipelineChatHandler{Pipeline: dataPipeline}
 
 	mux := http.NewServeMux()

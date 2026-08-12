@@ -112,6 +112,36 @@ func (r *UsageRepository) BatchInsert(ctx context.Context, events []*domainUsage
 }
 
 func (r *UsageRepository) GetSummary(ctx context.Context, orgID string, from, to time.Time) (*domainUsage.UsageSummary, error) {
+	summary := &domainUsage.UsageSummary{
+		OrgID:       orgID,
+		PeriodStart: from,
+		PeriodEnd:   to,
+	}
+
+	if orgID == "" || orgID == "*" {
+		// Cross-organization aggregate (single-org v0.1 deployments, dashboard).
+		query := `
+			SELECT
+				COALESCE(COUNT(*), 0) AS total_requests,
+				COALESCE(SUM(input_tokens), 0) AS total_prompt_tokens,
+				COALESCE(SUM(output_tokens), 0) AS total_completion_tokens,
+				COALESCE(SUM(total_tokens), 0) AS total_tokens,
+				COALESCE(SUM(estimated_cost), 0.0) AS total_cost
+			FROM usage_events
+			WHERE created_at >= $1 AND created_at <= $2
+		`
+		if err := r.pool.QueryRow(ctx, query, from, to).Scan(
+			&summary.TotalRequests,
+			&summary.TotalPromptTokens,
+			&summary.TotalCompletionTokens,
+			&summary.TotalTokens,
+			&summary.TotalCost,
+		); err != nil {
+			return nil, fmt.Errorf("usage: query summary failed: %w", err)
+		}
+		return summary, nil
+	}
+
 	query := `
 		SELECT
 			COALESCE(COUNT(*), 0) AS total_requests,
@@ -122,12 +152,6 @@ func (r *UsageRepository) GetSummary(ctx context.Context, orgID string, from, to
 		FROM usage_events
 		WHERE organization_id = $1::uuid AND created_at >= $2 AND created_at <= $3
 	`
-
-	summary := &domainUsage.UsageSummary{
-		OrgID:       orgID,
-		PeriodStart: from,
-		PeriodEnd:   to,
-	}
 
 	err := r.pool.QueryRow(ctx, query, orgID, from, to).Scan(
 		&summary.TotalRequests,

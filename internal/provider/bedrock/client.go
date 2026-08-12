@@ -18,12 +18,20 @@ type Client struct {
 	id         string
 	name       string
 	region     string
+	baseURL    string
 	accessKey  string
 	secretKey  string
 	httpClient *http.Client
 }
 
 func NewClient(id, name, region, apiKey string) *Client {
+	baseURL := ""
+	if strings.HasPrefix(region, "http://") || strings.HasPrefix(region, "https://") {
+		// The provider entry may pass a custom endpoint instead of a region
+		// (used for gateway mocks / private deployments).
+		baseURL = strings.TrimSuffix(region, "/")
+		region = "us-east-1"
+	}
 	if region == "" {
 		region = "us-east-1"
 	}
@@ -36,19 +44,20 @@ func NewClient(id, name, region, apiKey string) *Client {
 	}
 
 	return &Client{
-		id:         id,
-		name:       name,
-		region:     region,
-		accessKey:  ak,
-		secretKey:  sk,
+		id:        id,
+		name:      name,
+		region:    region,
+		baseURL:   baseURL,
+		accessKey: ak,
+		secretKey: sk,
 		httpClient: &http.Client{
 			Timeout: 120 * time.Second,
 		},
 	}
 }
 
-func (c *Client) ID() string { return c.id }
-func (c *Client) Name() string { return c.name }
+func (c *Client) ID() string                  { return c.id }
+func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeBedrock }
 
 type bedrockConverseRequest struct {
@@ -113,7 +122,7 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 		return nil, fmt.Errorf("bedrock: marshal request failed: %w", err)
 	}
 
-	endpoint := fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s/converse", c.region, modelID)
+	endpoint := c.endpoint(modelID)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("bedrock: create request failed: %w", err)
@@ -176,6 +185,13 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 			TotalTokens:      bResp.Usage.TotalTokens,
 		},
 	}, nil
+}
+
+func (c *Client) endpoint(modelID string) string {
+	if c.baseURL != "" {
+		return fmt.Sprintf("%s/model/%s/converse", c.baseURL, modelID)
+	}
+	return fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s/converse", c.region, modelID)
 }
 
 func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-chan provider.StreamEvent, error) {

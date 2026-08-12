@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/betta-labs/bettagate/internal/domain/usage"
@@ -17,11 +18,17 @@ import (
 
 type ProviderLookupFunc func(providerID string) (provider.Provider, error)
 
+// PriceLookupFunc resolves a model's per-1M-token prices so the pipeline can
+// attach an honest estimated cost to UsageEvents. Returning ok=false leaves
+// EstimatedCost unset (usage is still recorded, cost is simply unknown).
+type PriceLookupFunc func(ctx context.Context, modelID string) (inputPrice, outputPrice float64, ok bool)
+
 type DataPipeline struct {
 	piiEngine        pii.Engine
 	guardEngine      guardrail.Engine
 	resolver         routing.Resolver
 	providerLookup   ProviderLookupFunc
+	priceLookup      PriceLookupFunc
 	metrics          *observability.Metrics
 	usageChan        chan *usage.UsageEvent
 	breakers         *routing.CircuitBreakerRegistry
@@ -36,6 +43,7 @@ func NewDataPipeline(
 	metrics *observability.Metrics,
 	usageChan chan *usage.UsageEvent,
 	breakers *routing.CircuitBreakerRegistry,
+	priceLookup PriceLookupFunc,
 ) *DataPipeline {
 	if piiEngine == nil {
 		piiEngine = pii.NewNativeEngine()
@@ -54,9 +62,89 @@ func NewDataPipeline(
 		metrics:          metrics,
 		usageChan:        usageChan,
 		breakers:         breakers,
+		priceLookup:      priceLookup,
 		wrrSelector:      routing.NewSmoothWeightedSelector(),
 		prioritySelector: &routing.PrioritySelector{},
 	}
+}
+
+// sanitizeMessages applies guardrail evaluation and PII anonymization while
+// preserving every message field (tool calls, tool_call_id, vision parts,
+// reasoning content). One PII session per message keeps placeholders
+// consistent across the message's Content view and its structured Parts.
+func (p *DataPipeline) sanitizeMessages(ctx context.Context, msgs []provider.ChatMessage) ([]provider.ChatMessage, []*pii.Session, error) {
+	out := make([]provider.ChatMessage, len(msgs))
+	sessions := make([]*pii.Session, len(msgs))
+
+	for i, msg := range msgs {
+		// Derive a plain-text view from structured parts when callers only
+		// populate Parts (mirrors the handler's parseMessageContent behavior),
+		// so guardrail/PII always have text to operate on.
+		if msg.Content == "" && len(msg.Parts) > 0 {
+			var sb strings.Builder
+			for _, p := range msg.Parts {
+				if p.Type == "text" && p.Text != "" {
+					if sb.Len() > 0 {
+						sb.WriteString("\n")
+					}
+					sb.WriteString(p.Text)
+				}
+			}
+			msg.Content = sb.String()
+		}
+
+		if p.guardEngine != nil {
+			evalRes, err := p.guardEngine.Evaluate(ctx, msg.Content)
+			if err == nil && evalRes != nil {
+				if evalRes.Action == "block" {
+					return nil, nil, normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "guardrail_blocked", evalRes.ViolationReason, nil)
+				}
+				if evalRes.Action == "sanitize" && evalRes.SanitizedText != "" {
+					msg.Content = evalRes.SanitizedText
+				}
+			}
+		}
+
+		session := pii.NewSession()
+		anonContent, err := p.piiEngine.AnonymizeInto(msg.Content, session)
+		if err != nil {
+			return nil, nil, fmt.Errorf("pipeline: pii anonymization failed: %w", err)
+		}
+
+		// Anonymize structured text parts with the same session so upstream
+		// responses echoing any part's placeholder can be restored.
+		if len(msg.Parts) > 0 {
+			for j := range msg.Parts {
+				if msg.Parts[j].Type == "text" && msg.Parts[j].Text != "" {
+					anonPart, partErr := p.piiEngine.AnonymizeInto(msg.Parts[j].Text, session)
+					if partErr != nil {
+						return nil, nil, fmt.Errorf("pipeline: pii anonymization of content part failed: %w", partErr)
+					}
+					msg.Parts[j].Text = anonPart
+				}
+			}
+		}
+
+		msg.Content = anonContent
+		out[i] = msg
+		sessions[i] = session
+	}
+
+	return out, sessions, nil
+}
+
+// estimateCost computes a usage cost estimate for a model, returning nil when
+// no price lookup is configured or the model has no registered prices.
+func (p *DataPipeline) estimateCost(ctx context.Context, modelID string, promptTokens, completionTokens int) *float64 {
+	if p.priceLookup == nil || modelID == "" {
+		return nil
+	}
+	inputPrice, outputPrice, ok := p.priceLookup(ctx, modelID)
+	if !ok {
+		return nil
+	}
+	cost := usage.CalculateCost(promptTokens, completionTokens, inputPrice, outputPrice)
+	return &cost
 }
 
 func (p *DataPipeline) getOrderedTargets(route *routing.ResolvedRoute) []routing.RouteTarget {
@@ -142,28 +230,11 @@ func (p *DataPipeline) ExecuteChat(
 	p.metrics.IncActiveRequests("gateway", req.Model)
 	defer p.metrics.DecActiveRequests("gateway", req.Model)
 
-	// Step 2: Guardrail & PII Validation
-	piiSessions := make([]*pii.Session, len(req.Messages))
-	anonymizedMsgs := make([]provider.ChatMessage, len(req.Messages))
-	for i, msg := range req.Messages {
-		if p.guardEngine != nil {
-			evalRes, err := p.guardEngine.Evaluate(ctx, msg.Content)
-			if err == nil && evalRes != nil {
-				if evalRes.Action == "block" {
-					return nil, normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "guardrail_blocked", evalRes.ViolationReason, nil)
-				}
-				if evalRes.Action == "sanitize" && evalRes.SanitizedText != "" {
-					msg.Content = evalRes.SanitizedText
-				}
-			}
-		}
-
-		anonText, session, err := p.piiEngine.Anonymize(msg.Content)
-		if err != nil {
-			return nil, fmt.Errorf("pipeline: pii anonymization failed: %w", err)
-		}
-		anonymizedMsgs[i] = provider.ChatMessage{Role: msg.Role, Content: anonText}
-		piiSessions[i] = session
+	// Step 2: Guardrail & PII Validation (preserves tool calls / parts / reasoning)
+	anonymizedMsgs, piiSessions, err := p.sanitizeMessages(ctx, req.Messages)
+	if err != nil {
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
 	}
 
 	baseReq := *req
@@ -172,6 +243,7 @@ func (p *DataPipeline) ExecuteChat(
 	// Step 3: Route Resolution
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
 	if err != nil {
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
 		return nil, err
 	}
 
@@ -215,12 +287,7 @@ func (p *DataPipeline) ExecuteChat(
 
 				// Step 6: PII Deanonymization
 				for i := range resp.Choices {
-					for _, session := range piiSessions {
-						restored, dErr := p.piiEngine.Deanonymize(resp.Choices[i].Message.Content, session)
-						if dErr == nil {
-							resp.Choices[i].Message.Content = restored
-						}
-					}
+					resp.Choices[i].Message.Content = p.deanonymizeText(resp.Choices[i].Message.Content, piiSessions)
 				}
 
 				// Step 7: Async Usage Event
@@ -235,6 +302,7 @@ func (p *DataPipeline) ExecuteChat(
 					OutputTokens:   resp.Usage.CompletionTokens,
 					TotalTokens:    resp.Usage.TotalTokens,
 					UsageAvailable: true,
+					EstimatedCost:  p.estimateCost(ctx, target.ModelID, resp.Usage.PromptTokens, resp.Usage.CompletionTokens),
 					LatencyMs:      &latencyMs,
 					Status:         "success",
 					Currency:       "USD",
@@ -252,6 +320,7 @@ func (p *DataPipeline) ExecuteChat(
 
 			// If error is permanent (400, 403, 404, 413), DO NOT retry or failover — return immediately
 			if !routing.IsFailoverable(statusCode) {
+				p.emitErrorUsageEvent(pCtx, &target, req.Model, chatErr, time.Since(start).Milliseconds())
 				return nil, chatErr
 			}
 
@@ -274,8 +343,10 @@ func (p *DataPipeline) ExecuteChat(
 	}
 
 	if lastErr != nil {
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, lastErr, time.Since(start).Milliseconds())
 		return nil, lastErr
 	}
+	p.emitErrorUsageEvent(pCtx, nil, req.Model, normalize.ErrNoHealthyUpstream, time.Since(start).Milliseconds())
 	return nil, normalize.ErrNoHealthyUpstream
 }
 
@@ -295,16 +366,11 @@ func (p *DataPipeline) ExecuteChatStream(
 		return nil, normalize.ErrMissingModel
 	}
 
-	// Step 2: PII Anonymization
-	piiSessions := make([]*pii.Session, len(req.Messages))
-	anonymizedMsgs := make([]provider.ChatMessage, len(req.Messages))
-	for i, msg := range req.Messages {
-		anonText, session, err := p.piiEngine.Anonymize(msg.Content)
-		if err != nil {
-			return nil, fmt.Errorf("pipeline: pii anonymization failed: %w", err)
-		}
-		anonymizedMsgs[i] = provider.ChatMessage{Role: msg.Role, Content: anonText}
-		piiSessions[i] = session
+	// Step 2: Guardrail & PII Validation (streaming path — same protection as non-streaming)
+	anonymizedMsgs, piiSessions, err := p.sanitizeMessages(ctx, req.Messages)
+	if err != nil {
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
 	}
 
 	baseReq := *req
@@ -314,6 +380,7 @@ func (p *DataPipeline) ExecuteChatStream(
 	// Step 3: Route Resolution
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
 	if err != nil {
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
 		return nil, err
 	}
 
@@ -349,6 +416,7 @@ func (p *DataPipeline) ExecuteChatStream(
 			lastErr = streamErr
 
 			if !routing.IsFailoverable(statusCode) {
+				p.emitErrorUsageEvent(pCtx, &target, req.Model, streamErr, time.Since(start).Milliseconds())
 				return nil, streamErr
 			}
 			continue
@@ -365,8 +433,10 @@ func (p *DataPipeline) ExecuteChatStream(
 
 	if upstreamCh == nil {
 		if lastErr != nil {
+			p.emitErrorUsageEvent(pCtx, nil, req.Model, lastErr, time.Since(start).Milliseconds())
 			return nil, lastErr
 		}
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, normalize.ErrNoHealthyUpstream, time.Since(start).Milliseconds())
 		return nil, normalize.ErrNoHealthyUpstream
 	}
 
@@ -377,20 +447,19 @@ func (p *DataPipeline) ExecuteChatStream(
 		defer p.metrics.DecActiveRequests("gateway", req.Model)
 
 		var finalUsage *provider.Usage
+		var streamErr error
 
 		for ev := range upstreamCh {
 			if ev.Usage != nil {
 				finalUsage = ev.Usage
 			}
+			if ev.Err != nil {
+				streamErr = ev.Err
+			}
 
 			// Step 6: PII deanonymization on streamed content chunks
 			if ev.Content != "" && ev.Err == nil {
-				for _, session := range piiSessions {
-					restored, dErr := p.piiEngine.Deanonymize(ev.Content, session)
-					if dErr == nil {
-						ev.Content = restored
-					}
-				}
+				ev.Content = p.deanonymizeText(ev.Content, piiSessions)
 			}
 
 			select {
@@ -402,6 +471,12 @@ func (p *DataPipeline) ExecuteChatStream(
 
 		// Stream completed — record metrics and emit usage event asynchronously
 		latencyMs := time.Since(start).Milliseconds()
+		if streamErr != nil {
+			p.metrics.RecordRequest(activeProv.Name(), req.Model, "502", "stream_error")
+			p.emitErrorUsageEvent(pCtx, activeTarget, req.Model, streamErr, latencyMs)
+			return
+		}
+
 		p.metrics.RecordRequest(activeProv.Name(), req.Model, "200", "none")
 		p.metrics.ObserveLatency(activeProv.Name(), req.Model, "200", float64(latencyMs))
 
@@ -419,6 +494,7 @@ func (p *DataPipeline) ExecuteChatStream(
 				OutputTokens:   finalUsage.CompletionTokens,
 				TotalTokens:    finalUsage.TotalTokens,
 				UsageAvailable: true,
+				EstimatedCost:  p.estimateCost(ctx, activeTarget.ModelID, finalUsage.PromptTokens, finalUsage.CompletionTokens),
 				LatencyMs:      &latencyMs,
 				Status:         "success",
 				Currency:       "USD",
@@ -474,6 +550,7 @@ func (p *DataPipeline) ExecuteEmbeddings(
 
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
 	if err != nil {
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
 		return nil, err
 	}
 
@@ -524,6 +601,7 @@ func (p *DataPipeline) ExecuteEmbeddings(
 					OutputTokens:   0,
 					TotalTokens:    resp.Usage.PromptTokens,
 					UsageAvailable: true,
+					EstimatedCost:  p.estimateCost(ctx, target.ModelID, resp.Usage.PromptTokens, 0),
 					LatencyMs:      &latMs,
 					Status:         "success",
 					Currency:       "USD",
@@ -546,8 +624,62 @@ func (p *DataPipeline) ExecuteEmbeddings(
 	}
 
 	if lastErr != nil {
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, lastErr, time.Since(start).Milliseconds())
 		return nil, lastErr
 	}
 
+	p.emitErrorUsageEvent(pCtx, nil, req.Model, normalize.ErrNoHealthyUpstream, time.Since(start).Milliseconds())
 	return nil, normalize.NewGatewayError(http.StatusBadGateway, "api_error", "no_healthy_provider", "no healthy upstream provider targets available for model "+req.Model, nil)
+}
+
+func (p *DataPipeline) deanonymizeText(text string, sessions []*pii.Session) string {
+	if text == "" {
+		return text
+	}
+	restored := text
+	for _, session := range sessions {
+		if session == nil {
+			continue
+		}
+		if out, err := p.piiEngine.Deanonymize(restored, session); err == nil {
+			restored = out
+		}
+	}
+	return restored
+}
+
+// emitErrorUsageEvent records a failed request as a UsageEvent so the request
+// audit trail includes errors (status="error", error_code, latency). Token
+// counts are left zero and usage_available=false — we never invent usage for
+// failed calls.
+func (p *DataPipeline) emitErrorUsageEvent(pCtx *PipelineContext, target *routing.RouteTarget, model string, err error, latencyMs int64) {
+	if pCtx == nil || pCtx.OrgID == "" {
+		return
+	}
+	code := ""
+	var gwErr *normalize.GatewayError
+	if asErr, ok := err.(*normalize.GatewayError); ok {
+		gwErr = asErr
+	}
+	if gwErr != nil {
+		code = gwErr.Code
+	}
+	errorCode := code
+	evt := &usage.UsageEvent{
+		RequestID:      pCtx.RequestID,
+		OrgID:          pCtx.OrgID,
+		APIKeyID:       pCtx.APIKeyID,
+		AppID:          pCtx.AppID,
+		UsageAvailable: false,
+		ErrorCode:      &errorCode,
+		LatencyMs:      &latencyMs,
+		Status:         "error",
+		Currency:       "USD",
+		CreatedAt:      time.Now(),
+	}
+	if target != nil {
+		evt.ProviderID = &target.ProviderID
+		evt.ModelID = &target.ModelID
+	}
+	p.emitUsageEvent(evt)
 }

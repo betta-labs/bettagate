@@ -88,6 +88,9 @@ func (r *ResolvedRoute) PrimaryTarget() (*RouteTarget, error) {
 type Resolver interface {
 	Resolve(ctx context.Context, orgID string, modelAlias string) (*ResolvedRoute, error)
 	RegisterRule(rule *routing.Rule, targets []RouteTarget)
+	// UnregisterRule removes a previously registered rule from memory so
+	// deletions take effect immediately instead of waiting for a restart.
+	UnregisterRule(orgID, matchModel string)
 }
 
 type MemoryResolver struct {
@@ -134,6 +137,21 @@ func (r *MemoryResolver) RegisterRule(rule *routing.Rule, targets []RouteTarget)
 	}
 }
 
+// UnregisterRule removes the in-memory route for the given org/model alias.
+func (r *MemoryResolver) UnregisterRule(orgID, matchModel string) {
+	if orgID == "" || matchModel == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if orgRules, ok := r.rules[orgID]; ok {
+		delete(orgRules, matchModel)
+		if len(orgRules) == 0 {
+			delete(r.rules, orgID)
+		}
+	}
+}
+
 // RegisterResolvedRoute directly registers a pre-built ResolvedRoute (e.g., loaded from DB).
 // The OrgID is taken from the route's MatchModel scope. Used for bulk startup seeding.
 func (r *MemoryResolver) RegisterResolvedRoute(route *ResolvedRoute) {
@@ -154,7 +172,6 @@ func (r *MemoryResolver) RegisterResolvedRoute(route *ResolvedRoute) {
 	}
 	orgRules[route.MatchModel] = route
 }
-
 
 func (r *MemoryResolver) Resolve(ctx context.Context, orgID string, modelAlias string) (*ResolvedRoute, error) {
 	if orgID == "" {

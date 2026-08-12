@@ -1,0 +1,134 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+
+	domainApp "github.com/betta-labs/bettagate/internal/domain/application"
+	"github.com/betta-labs/bettagate/internal/gateway/normalize"
+	"github.com/betta-labs/bettagate/internal/repository/postgres"
+	"github.com/go-chi/chi/v5"
+)
+
+type ApplicationHandler struct {
+	repo *postgres.ApplicationRepository
+}
+
+func NewApplicationHandler(repo *postgres.ApplicationRepository) *ApplicationHandler {
+	return &ApplicationHandler{repo: repo}
+}
+
+type upsertApplicationRequest struct {
+	OrgID       string         `json:"organization_id"`
+	Name        string         `json:"name"`
+	Type        *string        `json:"type,omitempty"`
+	Description *string        `json:"description,omitempty"`
+	Status      string         `json:"status,omitempty"`
+	Metadata    map[string]any `json:"metadata,omitempty"`
+}
+
+func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
+	var req upsertApplicationRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
+		return
+	}
+	if req.OrgID == "" || req.OrgID == "*" {
+		req.OrgID = "00000000-0000-0000-0000-000000000001"
+	}
+	if req.Name == "" {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name is required", "missing_parameters")
+		return
+	}
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "application repository unavailable", "unavailable")
+		return
+	}
+
+	app := &domainApp.Application{
+		OrgID: req.OrgID, Name: req.Name, Type: req.Type, Description: req.Description,
+		Status: req.Status, Metadata: req.Metadata,
+	}
+	if err := h.repo.Create(r.Context(), app); err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "create_failed")
+		return
+	}
+	normalize.WriteJSON(w, http.StatusCreated, app)
+}
+
+func (h *ApplicationHandler) List(w http.ResponseWriter, r *http.Request) {
+	if h.repo == nil {
+		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainApp.Application{}})
+		return
+	}
+	orgID := r.URL.Query().Get("organization_id")
+	var apps []*domainApp.Application
+	var err error
+	if orgID == "" || orgID == "*" {
+		apps, err = h.repo.ListAll(r.Context())
+	} else {
+		apps, err = h.repo.ListByOrgID(r.Context(), orgID)
+	}
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+		return
+	}
+	if apps == nil {
+		apps = []*domainApp.Application{}
+	}
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": apps})
+}
+
+func (h *ApplicationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "application repository unavailable", "unavailable")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	app, err := h.repo.GetByID(r.Context(), id)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+		return
+	}
+	if app == nil {
+		normalize.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "application not found", "not_found")
+		return
+	}
+	normalize.WriteJSON(w, http.StatusOK, app)
+}
+
+func (h *ApplicationHandler) Update(w http.ResponseWriter, r *http.Request) {
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "application repository unavailable", "unavailable")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	var req upsertApplicationRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
+		return
+	}
+
+	app := &domainApp.Application{
+		ID: id, Name: req.Name, Type: req.Type, Description: req.Description,
+		Status: req.Status, Metadata: req.Metadata,
+	}
+	if err := h.repo.Update(r.Context(), app); err != nil {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", err.Error(), "update_failed")
+		return
+	}
+	normalize.WriteJSON(w, http.StatusOK, app)
+}
+
+func (h *ApplicationHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "application repository unavailable", "unavailable")
+		return
+	}
+	id := chi.URLParam(r, "id")
+	if err := h.repo.Delete(r.Context(), id); err != nil {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", err.Error(), "delete_failed")
+		return
+	}
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted", "id": id})
+}

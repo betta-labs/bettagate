@@ -4,6 +4,32 @@
 > 评估范围：代码（`internal/`、`cmd/`、`pkg/`、`web/`、`tests/`）、文档（`docs/`、`AGENTS.md`、`README*`）、数据库迁移（`migrations/`）  
 > 对标对象：TokenHub（astaxie/TokenHub）、one-api（songquanpeng）、Portkey
 
+## 0. 执行状态（2026-08-12 晚更新）
+
+> 本节记录差距清单的落地进度。已标注 ✅ 的项已在本仓库中修复并有测试覆盖；
+> ⚠️ 表示部分修复或仍需后续工作；❌ 表示尚未开始。
+
+| 差距项 | 状态 | 说明 |
+|--------|------|------|
+| 成本估算未落库（`EstimatedCost` 恒 NULL） | ✅ | 管线接入价格查找（模型价格缓存 + `PriceLookupFunc`），成功请求/流式/嵌入均写入 `estimated_cost`；见 `internal/gateway/pipeline/pipeline.go` |
+| 预算配额形同虚设（无配置入口、getter 恒 nil） | ✅ | 新增 `budgets` 表（`migrations/000005_budgets.up.sql`）、`BudgetRepository`、`/api/v1/budgets` CRUD、带 30s 缓存与失效钩子的配额 getter；见 `internal/repository/postgres/budget.go`、`internal/app/app.go` |
+| Dashboard 用量恒零（`*` 作为 UUID 查询报错） | ✅ | `UsageRepository.GetSummary` 对 `*`/空 org 走跨组织聚合 |
+| 流式路径绕过 Guardrail | ✅ | 非流式与流式共用 `sanitizeMessages`（guardrail + PII + 字段保真） |
+| 多轮 tool-use 被管线剥离（ToolCalls/ToolCallID/Parts 丢失） | ✅ | 消息字段全量保真；PII 支持共享 session 的 `AnonymizeInto`；OpenAI 适配器按 parts 序列化 content 数组（vision 不再丢失） |
+| Anthropic 流式不转发 tool_use | ✅ | 解析 `content_block_start/delta/stop`，累积 `input_json_delta`，归一化 tool_calls + `stop_reason`→`finish_reason`；并补 Anthropic/Gemini 多轮工具调用转换（tool_use/tool_result、functionCall/functionResponse） |
+| e2e 测试绕过网关 | ✅ | 重写为 客户端 → 鉴权/限流/配额中间件 → 7 步管线 → mock 上游 的真实链路；含成本断言与 401 用例 |
+| guardrail 规则重启即失 | ✅ | 启动时从 DB 加载 active 规则进内存引擎 |
+| 路由规则删除后内存态残留 | ✅ | `Resolver.UnregisterRule` + Delete handler 先查后删 |
+| 空壳 integration 测试 | ✅ | 替换为 app 装配冒烟测试（无 DB / 坏 DB URL 均可启动） |
+| Org / Application 控制面缺失 | ✅ | 真实 pgxpool 仓储 + `/api/v1/organizations`、`/api/v1/applications` CRUD（含 API Key 的 application 归因链路）；见 `internal/repository/postgres/organization.go`、`application.go` |
+| RBAC 强制 | ✅ | `RequireAdminMutation`：viewer 只读、admin 可写，未认证不可变更；见 `internal/gateway/middleware/admin_auth.go` |
+| 失败请求无审计记录 | ✅ | 管线在 guardrail/路由/上游失败时均产出 `status=error` 的 UsageEvent（error_code、latency），`/api/v1/usage/requests` 可见失败 |
+| 路由规则无 Update API | ✅ | `PUT /api/v1/routing/rules/{id}` + 内存热重载 |
+| Redis 配置不一致（忽略 `BG_REDIS_URL`/cfg） | ✅ | 优先 `BG_REDIS_ADDR`，回退 `BG_REDIS_URL`/显式 cfg 值 |
+| Provider 契约测试缺失 | ✅ | 新增 DeepSeek/Azure/Bedrock/Qianfan 的非流式/流式/错误/usage 契约测试；OpenAI/Anthropic/Gemini 亦有 tool/vision 用例 |
+| 预算无管理界面 / OpenAPI 缺端点 | ✅ | 新增 `/budgets` Web 页面；OpenAPI 补齐 organizations/applications/budgets/guardrails/webhooks/usage/auth |
+| OTel 导出 / 语义缓存 / 条件路由 / RBAC org 成员隔离 / Redis 熔断共享 | ❌ | 属于 Phase 3（P2）/ 后续工作 |
+
 ---
 
 ## 一、项目定位与远期目标

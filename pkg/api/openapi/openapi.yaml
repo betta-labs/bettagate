@@ -161,6 +161,230 @@ paths:
     post:
       summary: Create or update routing rule
 
+  /api/v1/routing/rules/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get routing rule by ID
+    put:
+      summary: Update routing rule and hot-reload the in-memory resolver
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - match_model
+                - targets
+              properties:
+                match_model:
+                  type: string
+                strategy:
+                  type: string
+                  enum: [explicit, failover]
+                targets:
+                  type: array
+                  items:
+                    type: object
+                    required: [provider_id, model_id]
+                    properties:
+                      provider_id:
+                        type: string
+                      model_id:
+                        type: string
+                      priority:
+                        type: integer
+                      weight:
+                        type: integer
+    delete:
+      summary: Delete routing rule and invalidate the in-memory route
+
+  /api/v1/organizations:
+    get:
+      summary: List organizations
+    post:
+      summary: Create organization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, slug]
+              properties:
+                name:
+                  type: string
+                slug:
+                  type: string
+
+  /api/v1/organizations/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get organization by ID
+    put:
+      summary: Update organization
+    delete:
+      summary: Delete organization
+
+  /api/v1/applications:
+    get:
+      summary: List applications (optional ?organization_id= filter)
+    post:
+      summary: Create application for usage attribution
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                organization_id:
+                  type: string
+                name:
+                  type: string
+                type:
+                  type: string
+                description:
+                  type: string
+
+  /api/v1/applications/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    get:
+      summary: Get application by ID
+    put:
+      summary: Update application
+    delete:
+      summary: Delete application
+
+  /api/v1/guardrails:
+    get:
+      summary: List guardrail rules
+    post:
+      summary: Create guardrail rule (persisted and hot-loaded)
+
+  /api/v1/guardrails/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete guardrail rule
+
+  /api/v1/webhooks:
+    get:
+      summary: List webhook endpoints
+    post:
+      summary: Create webhook endpoint
+
+  /api/v1/webhooks/test:
+    post:
+      summary: Dispatch a test webhook event
+
+  /api/v1/webhooks/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete webhook endpoint
+
+  /api/v1/budgets:
+    get:
+      summary: Get organization budget (?organization_id= required)
+      parameters:
+        - in: query
+          name: organization_id
+          required: true
+          schema:
+            type: string
+    put:
+      summary: Create or update organization monthly budget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [monthly_limit_usd]
+              properties:
+                organization_id:
+                  type: string
+                monthly_limit_usd:
+                  type: number
+                soft_ratio:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+    delete:
+      summary: Remove organization budget
+      parameters:
+        - in: query
+          name: organization_id
+          required: true
+          schema:
+            type: string
+
+  /api/v1/usage/summary:
+    get:
+      summary: Usage and cost summary (organization_id=* aggregates all orgs)
+      parameters:
+        - in: query
+          name: organization_id
+          schema:
+            type: string
+        - in: query
+          name: from
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: to
+          schema:
+            type: string
+            format: date-time
+
+  /api/v1/usage/requests:
+    get:
+      summary: Recent usage/audit events (success and error)
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            maximum: 100
+
+  /api/v1/auth/providers:
+    get:
+      summary: List configured SSO providers
+
+  /api/v1/auth/me:
+    get:
+      summary: Current authenticated user
+
+  /api/v1/auth/logout:
+    post:
+      summary: End SSO session
+
 components:
   securitySchemes:
     BearerAuth:

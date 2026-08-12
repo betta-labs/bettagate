@@ -56,10 +56,16 @@ type geminiFunctionCall struct {
 	Args map[string]any `json:"args"`
 }
 
+type geminiFunctionResponse struct {
+	Name     string         `json:"name"`
+	Response map[string]any `json:"response"`
+}
+
 type geminiPart struct {
-	Text         string              `json:"text,omitempty"`
-	InlineData   *geminiInlineData   `json:"inlineData,omitempty"`
-	FunctionCall *geminiFunctionCall `json:"functionCall,omitempty"`
+	Text             string                  `json:"text,omitempty"`
+	InlineData       *geminiInlineData       `json:"inlineData,omitempty"`
+	FunctionCall     *geminiFunctionCall     `json:"functionCall,omitempty"`
+	FunctionResponse *geminiFunctionResponse `json:"functionResponse,omitempty"`
 }
 
 type geminiContent struct {
@@ -85,8 +91,8 @@ type geminiRequest struct {
 }
 
 type generationConfig struct {
-	Temperature     *float64 `json:"temperature,omitempty"`
-	MaxOutTokens    *int     `json:"maxOutputTokens,omitempty"`
+	Temperature      *float64 `json:"temperature,omitempty"`
+	MaxOutTokens     *int     `json:"maxOutputTokens,omitempty"`
 	ResponseMimeType string   `json:"responseMimeType,omitempty"`
 }
 
@@ -122,6 +128,8 @@ func transformRequest(req *provider.ChatRequest) geminiRequest {
 		role := m.Role
 		if role == "assistant" {
 			role = "model"
+		} else if role == "tool" {
+			role = "user"
 		}
 
 		var parts []geminiPart
@@ -148,6 +156,32 @@ func transformRequest(req *provider.ChatRequest) geminiRequest {
 					}
 				}
 			}
+		}
+
+		// Multi-turn tool use: assistant functionCall parts and tool-result
+		// functionResponse parts round-trip through the gateway intact.
+		if m.Role == "assistant" && len(m.ToolCalls) > 0 {
+			for _, tc := range m.ToolCalls {
+				var args map[string]any
+				if tc.Function.Arguments != "" {
+					_ = json.Unmarshal([]byte(tc.Function.Arguments), &args)
+				}
+				if args == nil {
+					args = map[string]any{}
+				}
+				parts = append(parts, geminiPart{
+					FunctionCall: &geminiFunctionCall{Name: tc.Function.Name, Args: args},
+				})
+			}
+		}
+
+		if m.Role == "tool" {
+			parts = append(parts, geminiPart{
+				FunctionResponse: &geminiFunctionResponse{
+					Name:     m.Name,
+					Response: map[string]any{"result": m.Content},
+				},
+			})
 		}
 
 		if len(parts) == 0 && m.Content != "" {
