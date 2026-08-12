@@ -28,18 +28,16 @@ func NewClient(id, name, baseURL, apiKey string) *Client {
 		baseURL = "https://api.deepseek.com/v1"
 	}
 	return &Client{
-		id:      id,
-		name:    name,
-		baseURL: strings.TrimSuffix(baseURL, "/"),
-		apiKey:  apiKey,
-		httpClient: &http.Client{
-			Timeout: 120 * time.Second,
-		},
+		id:         id,
+		name:       name,
+		baseURL:    strings.TrimSuffix(baseURL, "/"),
+		apiKey:     apiKey,
+		httpClient: provider.NewHTTPClient(120 * time.Second),
 	}
 }
 
-func (c *Client) ID() string { return c.id }
-func (c *Client) Name() string { return c.name }
+func (c *Client) ID() string                  { return c.id }
+func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeDeepSeek }
 
 type deepseekChoiceDelta struct {
@@ -49,7 +47,7 @@ type deepseekChoiceDelta struct {
 }
 
 type deepseekChoice struct {
-	Index int `json:"index"`
+	Index   int `json:"index"`
 	Message struct {
 		Role             string `json:"role"`
 		Content          string `json:"content"`

@@ -249,6 +249,7 @@ func (p *DataPipeline) ExecuteChat(
 
 	// Trace span
 	ctx, _ = observability.StartSpan(ctx, "provider_chat_execution")
+	defer observability.EndSpan(ctx)
 
 	var lastErr error
 
@@ -555,6 +556,7 @@ func (p *DataPipeline) ExecuteEmbeddings(
 	}
 
 	ctx, _ = observability.StartSpan(ctx, "provider_embeddings_execution")
+	defer observability.EndSpan(ctx)
 
 	var lastErr error
 

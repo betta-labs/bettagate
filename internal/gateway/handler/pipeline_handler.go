@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/gateway/pipeline"
+	"github.com/betta-labs/bettagate/internal/observability"
 	"github.com/betta-labs/bettagate/internal/observability/logger"
 	"github.com/betta-labs/bettagate/internal/provider"
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
@@ -29,6 +31,9 @@ func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Req
 	if reqID == "" {
 		reqID = chiMiddleware.GetReqID(r.Context())
 	}
+	ctx, _ := observability.ExtractTraceContext(r.Context(), r)
+	ctx, _ = observability.StartSpan(ctx, "gateway.chat_completions")
+	defer observability.EndSpan(ctx)
 
 	var body openAIChatRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -71,11 +76,11 @@ func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Req
 
 	preq := body.toProviderRequest()
 	if preq.Stream {
-		h.pipelineStream(w, r, pCtx, preq, body.Model, reqID, start)
+		h.pipelineStream(ctx, w, r, pCtx, preq, body.Model, reqID, start)
 		return
 	}
 
-	resp, err := h.Pipeline.ExecuteChat(r.Context(), pCtx, preq)
+	resp, err := h.Pipeline.ExecuteChat(ctx, pCtx, preq)
 	if err != nil {
 		h.logError("pipeline chat failed", logger.String("request_id", reqID), logger.Err(err))
 		normalize.WriteGatewayError(w, r, err)
@@ -123,6 +128,7 @@ func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Req
 }
 
 func (h *PipelineChatHandler) pipelineStream(
+	ctx context.Context,
 	w http.ResponseWriter,
 	r *http.Request,
 	pCtx *pipeline.PipelineContext,
@@ -136,7 +142,7 @@ func (h *PipelineChatHandler) pipelineStream(
 		return
 	}
 
-	ch, err := h.Pipeline.ExecuteChatStream(r.Context(), pCtx, preq)
+	ch, err := h.Pipeline.ExecuteChatStream(ctx, pCtx, preq)
 	if err != nil {
 		h.logError("pipeline stream open failed", logger.String("request_id", reqID), logger.Err(err))
 		normalize.WriteGatewayError(w, r, err)
@@ -247,6 +253,9 @@ func (h *PipelineChatHandler) Embeddings(w http.ResponseWriter, r *http.Request)
 	if reqID == "" {
 		reqID = chiMiddleware.GetReqID(r.Context())
 	}
+	ctx, _ := observability.ExtractTraceContext(r.Context(), r)
+	ctx, _ = observability.StartSpan(ctx, "gateway.embeddings")
+	defer observability.EndSpan(ctx)
 
 	var body openAIEmbeddingRequest
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -299,7 +308,7 @@ func (h *PipelineChatHandler) Embeddings(w http.ResponseWriter, r *http.Request)
 		EncodingFormat: body.EncodingFormat,
 	}
 
-	resp, err := h.Pipeline.ExecuteEmbeddings(r.Context(), pCtx, preq)
+	resp, err := h.Pipeline.ExecuteEmbeddings(ctx, pCtx, preq)
 	if err != nil {
 		h.logError("pipeline embeddings failed", logger.String("request_id", reqID), logger.Err(err))
 		normalize.WriteGatewayError(w, r, err)

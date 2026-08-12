@@ -28,7 +28,9 @@
 | Redis 配置不一致（忽略 `BG_REDIS_URL`/cfg） | ✅ | 优先 `BG_REDIS_ADDR`，回退 `BG_REDIS_URL`/显式 cfg 值 |
 | Provider 契约测试缺失 | ✅ | 新增 DeepSeek/Azure/Bedrock/Qianfan 的非流式/流式/错误/usage 契约测试；OpenAI/Anthropic/Gemini 亦有 tool/vision 用例 |
 | 预算无管理界面 / OpenAPI 缺端点 | ✅ | 新增 `/budgets` Web 页面；OpenAPI 补齐 organizations/applications/budgets/guardrails/webhooks/usage/auth |
-| OTel 导出 / 语义缓存 / 条件路由 / RBAC org 成员隔离 / Redis 熔断共享 | ❌ | 属于 Phase 3（P2）/ 后续工作 |
+| OTel 链路不导出 | ✅ | 接入 OTLP HTTP exporter（`BG_OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT`），gateway 请求与 provider 执行均产出真实 span；上游经 tracing RoundTripper 自动注入 traceparent；见 `internal/observability/tracer.go`、`internal/provider/http_client.go` |
+| Redis 熔断状态共享 | ✅ | `CircuitStateStore` 接口 + Redis 实现（open 状态带 TTL 持久化、成功即清除），多副本共享熔断；无 Redis 时回退内存态；见 `internal/routing/circuit.go`、`redis_store.go` |
+| 语义缓存 / 条件路由 / RBAC org 成员隔离 / Bedrock 流式 | ❌ | 属于 Phase 3（P2）/ 后续工作 |
 
 ---
 

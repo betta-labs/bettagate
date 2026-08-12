@@ -34,21 +34,19 @@ func NewClient(id, name, baseURL, apiKey string) *Client {
 		baseURL:    baseURL,
 		apiKey:     apiKey,
 		apiVersion: "2024-02-01",
-		httpClient: &http.Client{
-			Timeout: 120 * time.Second,
-		},
+		httpClient: provider.NewHTTPClient(120 * time.Second),
 	}
 }
 
-func (c *Client) ID() string { return c.id }
-func (c *Client) Name() string { return c.name }
+func (c *Client) ID() string                  { return c.id }
+func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeAzure }
 
 type azureResponse struct {
 	ID      string `json:"id"`
 	Model   string `json:"model"`
 	Choices []struct {
-		Index int `json:"index"`
+		Index   int `json:"index"`
 		Message struct {
 			Role    string `json:"role"`
 			Content string `json:"content"`

@@ -33,6 +33,16 @@ const (
 	DefaultCooldownDuration = 60 * time.Second
 )
 
+// CircuitStateStore persists circuit state across gateway instances so a
+// circuit opened by one replica is honored by all. Implementations must be
+// safe for the hot path and fail closed to local state (return false) when the
+// store is unavailable.
+type CircuitStateStore interface {
+	IsCircuitOpen(providerID string) bool
+	RecordCircuitOpen(providerID string, cooldown time.Duration)
+	ResetCircuit(providerID string)
+}
+
 // CircuitBreaker manages the availability state of a single provider or endpoint.
 // Implements a 3-state state machine: Closed -> Open -> Half-Open -> Closed.
 type CircuitBreaker struct {
@@ -41,6 +51,8 @@ type CircuitBreaker struct {
 	consecutiveFails atomic.Int32
 	state            atomic.Int32
 	openedAt         atomic.Int64 // Unix nanoseconds
+	providerID       string
+	store            CircuitStateStore
 }
 
 func NewCircuitBreaker(threshold int, cooldown time.Duration) *CircuitBreaker {
@@ -58,6 +70,17 @@ func NewCircuitBreaker(threshold int, cooldown time.Duration) *CircuitBreaker {
 
 // State returns the current CircuitState.
 func (cb *CircuitBreaker) State() CircuitState {
+	// Honor a circuit opened by another gateway instance (shared state).
+	if cb.store != nil && cb.store.IsCircuitOpen(cb.providerID) {
+		if cb.state.Load() != int32(CircuitOpen) {
+			// Treat the shared cooldown as already elapsed locally so that when
+			// the store's key expires we transition to Half-Open immediately.
+			cb.openedAt.Store(time.Now().Add(-cb.cooldown).UnixNano())
+			cb.state.Store(int32(CircuitOpen))
+		}
+		return CircuitOpen
+	}
+
 	st := CircuitState(cb.state.Load())
 	if st == CircuitOpen {
 		// Check if cooldown has elapsed
@@ -82,6 +105,9 @@ func (cb *CircuitBreaker) IsAvailable() bool {
 func (cb *CircuitBreaker) RecordSuccess() {
 	cb.consecutiveFails.Store(0)
 	cb.state.Store(int32(CircuitClosed))
+	if cb.store != nil {
+		cb.store.ResetCircuit(cb.providerID)
+	}
 }
 
 // RecordFailure registers an upstream failure.
@@ -93,6 +119,9 @@ func (cb *CircuitBreaker) RecordFailure(statusCode int) {
 	if statusCode == http.StatusUnauthorized || fails >= cb.threshold {
 		cb.openedAt.Store(time.Now().UnixNano())
 		cb.state.Store(int32(CircuitOpen))
+		if cb.store != nil {
+			cb.store.RecordCircuitOpen(cb.providerID, cb.cooldown)
+		}
 	}
 }
 
@@ -102,6 +131,7 @@ type CircuitBreakerRegistry struct {
 	breakers  map[string]*CircuitBreaker
 	threshold int
 	cooldown  time.Duration
+	store     CircuitStateStore
 }
 
 func NewCircuitBreakerRegistry(threshold int, cooldown time.Duration) *CircuitBreakerRegistry {
@@ -110,6 +140,14 @@ func NewCircuitBreakerRegistry(threshold int, cooldown time.Duration) *CircuitBr
 		threshold: threshold,
 		cooldown:  cooldown,
 	}
+}
+
+// SetStateStore attaches a distributed circuit state store (e.g. Redis) to the
+// registry. It must be called before any breakers are created via Get.
+func (r *CircuitBreakerRegistry) SetStateStore(store CircuitStateStore) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.store = store
 }
 
 // Get returns the CircuitBreaker for a given providerID, creating one if it doesn't exist.
@@ -130,6 +168,8 @@ func (r *CircuitBreakerRegistry) Get(providerID string) *CircuitBreaker {
 	cb, ok = r.breakers[providerID]
 	if !ok {
 		cb = NewCircuitBreaker(r.threshold, r.cooldown)
+		cb.providerID = providerID
+		cb.store = r.store
 		r.breakers[providerID] = cb
 	}
 	return cb

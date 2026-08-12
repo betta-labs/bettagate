@@ -89,6 +89,8 @@ type RedisDistributedStore struct {
 	rpmLimit int
 }
 
+var _ CircuitStateStore = (*RedisDistributedStore)(nil)
+
 func NewRedisDistributedStore(redisAddr string, rpmLimit int) *RedisDistributedStore {
 	return &RedisDistributedStore{
 		client:   NewRedisClient(redisAddr),
@@ -151,6 +153,27 @@ func (s *RedisDistributedStore) SetCircuitCooldown(providerID string, durationSe
 	key := fmt.Sprintf("bettagate:circuit:cooldown:%s", providerID)
 	_, err := s.client.Do("SET", key, "open", "EX", strconv.Itoa(durationSeconds))
 	return err
+}
+
+// IsCircuitOpen implements CircuitStateStore: the circuit is open while the
+// cooldown key exists. On Redis failure it returns false so local state wins.
+func (s *RedisDistributedStore) IsCircuitOpen(providerID string) bool {
+	return s.IsCircuitInCooldown(providerID)
+}
+
+// RecordCircuitOpen implements CircuitStateStore by persisting the open state
+// with a TTL equal to the cooldown window.
+func (s *RedisDistributedStore) RecordCircuitOpen(providerID string, cooldown time.Duration) {
+	_ = s.SetCircuitCooldown(providerID, int(cooldown.Seconds()))
+}
+
+// ResetCircuit implements CircuitStateStore by clearing the shared open state.
+func (s *RedisDistributedStore) ResetCircuit(providerID string) {
+	if s.client == nil {
+		return
+	}
+	key := fmt.Sprintf("bettagate:circuit:cooldown:%s", providerID)
+	_, _ = s.client.Do("DEL", key)
 }
 
 // IsCircuitInCooldown checks if provider is currently circuit-broken in Redis.

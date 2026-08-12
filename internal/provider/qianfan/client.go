@@ -28,13 +28,11 @@ func NewClient(id, name, baseURL, apiKey string) *Client {
 		baseURL = "https://aip.baidubce.com"
 	}
 	return &Client{
-		id:      id,
-		name:    name,
-		baseURL: strings.TrimSuffix(baseURL, "/"),
-		apiKey:  apiKey,
-		httpClient: &http.Client{
-			Timeout: 120 * time.Second,
-		},
+		id:         id,
+		name:       name,
+		baseURL:    strings.TrimSuffix(baseURL, "/"),
+		apiKey:     apiKey,
+		httpClient: provider.NewHTTPClient(120 * time.Second),
 	}
 }
 

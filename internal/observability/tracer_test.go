@@ -5,6 +5,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestExtractTraceContextFromHeader(t *testing.T) {
@@ -62,4 +68,47 @@ func TestStartChildSpan(t *testing.T) {
 	}
 
 	_ = childCtx
+}
+
+func TestStartSpan_ExportsRealSpans(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	// Synchronous exporter so spans are visible immediately after EndSpan.
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	otel.SetTracerProvider(tp)
+	otelConfigured.Store(true)
+	defer func() {
+		otel.SetTracerProvider(trace.NewNoopTracerProvider())
+		otelConfigured.Store(false)
+		_ = tp.Shutdown(context.Background())
+	}()
+
+	ctx, parent := StartSpan(context.Background(), "gateway.test")
+	childCtx, child := StartSpan(ctx, "provider.chat_execution")
+
+	if child.TraceID != parent.TraceID {
+		t.Errorf("child trace id mismatch: %s vs %s", child.TraceID, parent.TraceID)
+	}
+	if child.ParentSpanID != parent.SpanID {
+		t.Errorf("child parent span id mismatch: got %s want %s", child.ParentSpanID, parent.SpanID)
+	}
+
+	EndSpan(childCtx)
+	EndSpan(ctx)
+
+	// Synchronous exporter: spans are visible immediately.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if spans := exporter.GetSpans(); len(spans) == 2 {
+			names := map[string]bool{}
+			for _, s := range spans {
+				names[s.Name] = true
+			}
+			if !names["gateway.test"] || !names["provider.chat_execution"] {
+				t.Fatalf("unexpected span names: %v", names)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("expected 2 exported spans, got %d", len(exporter.GetSpans()))
 }

@@ -292,7 +292,11 @@ func New(cfg *config.Config) (*App, error) {
 	}
 	if redisAddr != "" {
 		log.Info("using Redis distributed rate limiting", logger.String("redis_addr", redisAddr))
-		rateLimiter = routing.NewRedisDistributedStore(redisAddr, 600)
+		redisStore := routing.NewRedisDistributedStore(redisAddr, 600)
+		rateLimiter = redisStore
+		// Share circuit state across gateway replicas (graceful in-memory
+		// fallback when Redis is unavailable).
+		circuitBreakers.SetStateStore(redisStore)
 	}
 
 	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(orgID string) (*float64, *float64, float64, error) {
@@ -516,6 +520,9 @@ func New(cfg *config.Config) (*App, error) {
 
 // Run starts both servers and blocks until a termination signal.
 func (a *App) Run() error {
+	shutdownTracer := observability.InitTracer(context.Background())
+	defer shutdownTracer()
+
 	a.log.Info("bettagate enterprise AI gateway started",
 		logger.String("gateway_addr", a.cfg.Server.GatewayAddr),
 		logger.String("admin_addr", a.cfg.Server.AdminAddr),

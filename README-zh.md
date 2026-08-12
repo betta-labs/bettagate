@@ -62,7 +62,7 @@
 | **OpenAI 协议兼容** | 完整支持 `/v1/chat/completions` (流式 SSE 与非流式)、`/v1/embeddings` (向量) 及 `/v1/models` |
 | **多厂商适配器** | 原生支持 OpenAI（工具调用 + 多模态）、Anthropic Messages API（tool use + 视觉 + 流式工具事件）、Google Gemini（函数调用 + 视觉）、DeepSeek 及 OpenAI-Compatible 上游；并含 Azure OpenAI、AWS Bedrock、Qwen、智谱、Kimi、千帆、百炼、火山引擎 |
 | **同模型故障转移** | 严格限定在相同模型间跨 Provider 轮询与容灾，**禁止隐式模型能力降级** |
-| **分布式限流** | Redis 滑动窗口 RPM 限流（150ms 内存平滑降级）；三态熔断器按实例运行并结合健康探测 |
+| **分布式限流与熔断** | Redis 滑动窗口 RPM 限流 + 跨副本共享三态熔断状态（150ms 内存平滑降级），结合健康探测 |
 | **月度预算配额** | 通过 `/api/v1/budgets` 配置组织级预算（80% 软告警标头 + 100% 硬拦截），每次用量事件基于模型单价计算成本 |
 | **提示词安全护栏** | 内置启发式越狱防御 (DAN, 系统提示词泄漏检测) + 可持久化的自定义规则，**流式与非流式路径均生效**，支持 `block`, `log`, `sanitize` 策略 |
 | **企业单点登录 (SSO)** | 支持 GitHub, Google, 自建 OIDC，结合 JIT 自动建号与 JWT 安全 Cookie |

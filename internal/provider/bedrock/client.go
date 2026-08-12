@@ -44,15 +44,13 @@ func NewClient(id, name, region, apiKey string) *Client {
 	}
 
 	return &Client{
-		id:        id,
-		name:      name,
-		region:    region,
-		baseURL:   baseURL,
-		accessKey: ak,
-		secretKey: sk,
-		httpClient: &http.Client{
-			Timeout: 120 * time.Second,
-		},
+		id:         id,
+		name:       name,
+		region:     region,
+		baseURL:    baseURL,
+		accessKey:  ak,
+		secretKey:  sk,
+		httpClient: provider.NewHTTPClient(120 * time.Second),
 	}
 }
 
