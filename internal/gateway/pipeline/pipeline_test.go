@@ -141,6 +141,64 @@ func TestPipeline_SemanticCacheSkipsNonDeterministic(t *testing.T) {
 	}
 }
 
+func TestPipeline_ConditionalRoutingSelectsMatchingTarget(t *testing.T) {
+	// Two providers: capProv (standard tier) and altProv (gold tier).
+	capProv := &capturingProvider{}
+	altProv := &capturingProvider{}
+	resolver := routing.NewMemoryResolver()
+	resolver.RegisterResolvedRoute(&routing.ResolvedRoute{
+		OrgID:      "org-corp-1",
+		MatchModel: "gpt-4o",
+		Strategy:   "canary",
+		Targets: []routing.RouteTarget{
+			{ProviderID: "prov-cap-1", ModelID: "m-gpt-4o", UpstreamModel: "gpt-4o", Priority: 1, Weight: 90, Conditions: map[string]string{"tier": "standard"}},
+			{ProviderID: "prov-alt-1", ModelID: "m-gpt-4o", UpstreamModel: "gpt-4o", Priority: 1, Weight: 10, Conditions: map[string]string{"tier": "gold"}},
+		},
+	})
+
+	usageChan := make(chan *domainUsage.UsageEvent, 10)
+	providerLookup := func(providerID string) (provider.Provider, error) {
+		switch providerID {
+		case "prov-cap-1":
+			return capProv, nil
+		case "prov-alt-1":
+			return altProv, nil
+		}
+		return nil, nil
+	}
+	pipeline := NewDataPipeline(nil, resolver, providerLookup, nil, usageChan, nil, nil)
+
+	req := &provider.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "gold tier request"}},
+	}
+
+	// Gold traffic routes to the gold canary provider only.
+	if _, err := pipeline.ExecuteChat(context.Background(), &PipelineContext{
+		OrgID:    "org-corp-1",
+		Metadata: map[string]string{"tier": "gold"},
+	}, req); err != nil {
+		t.Fatalf("gold execution failed: %v", err)
+	}
+	if altProv.calls.Load() != 1 {
+		t.Errorf("expected gold canary provider to be called, got %d calls", altProv.calls.Load())
+	}
+	if capProv.calls.Load() != 0 {
+		t.Errorf("expected standard provider NOT to be called for gold, got %d calls", capProv.calls.Load())
+	}
+
+	// Standard traffic routes to the stable provider.
+	if _, err := pipeline.ExecuteChat(context.Background(), &PipelineContext{
+		OrgID:    "org-corp-1",
+		Metadata: map[string]string{"tier": "standard"},
+	}, req); err != nil {
+		t.Fatalf("standard execution failed: %v", err)
+	}
+	if capProv.calls.Load() != 1 {
+		t.Errorf("expected stable provider to be called for standard, got %d calls", capProv.calls.Load())
+	}
+}
+
 func newTestPipeline(priceLookup PriceLookupFunc) (*DataPipeline, chan *domainUsage.UsageEvent, *capturingProvider) {
 	resolver := routing.NewMemoryResolver()
 	resolver.RegisterRule(&domainRouting.Rule{

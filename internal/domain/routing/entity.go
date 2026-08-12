@@ -5,8 +5,11 @@ import "time"
 type Strategy string
 
 const (
-	StrategyExplicit Strategy = "explicit"
-	StrategyFailover Strategy = "failover"
+	StrategyExplicit   Strategy = "explicit"
+	StrategyFailover   Strategy = "failover"
+	StrategyWeighted   Strategy = "weighted"
+	StrategyRoundRobin Strategy = "round_robin"
+	StrategyCanary     Strategy = "canary"
 )
 
 type Rule struct {
@@ -27,4 +30,8 @@ type Target struct {
 	ModelID    string `json:"model_id"`
 	Priority   int    `json:"priority"`
 	Weight     int    `json:"weight,omitempty"`
+	// Conditions are explicit request-attribute matchers for conditional
+	// routing / canary: a target is eligible only when every key matches an
+	// attribute value (comma-separated values act as OR, case-insensitive).
+	Conditions map[string]string `json:"conditions,omitempty"`
 }

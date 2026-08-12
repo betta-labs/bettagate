@@ -154,7 +154,7 @@ func (p *DataPipeline) getOrderedTargets(route *routing.ResolvedRoute) []routing
 	if len(route.Targets) <= 1 {
 		return route.Targets
 	}
-	if route.Strategy == "weighted" || route.Strategy == "round_robin" {
+	if route.Strategy == "weighted" || route.Strategy == "round_robin" || route.Strategy == "canary" {
 		primary, err := p.wrrSelector.SelectTarget(route.Targets, p.breakers)
 		if err == nil && primary != nil {
 			ordered := []routing.RouteTarget{*primary}
@@ -237,6 +237,9 @@ type PipelineContext struct {
 	AppID     *string
 	APIKeyID  *string
 	RequestID string
+	// Metadata carries request attributes (e.g. tier/canary from
+	// X-BettaGate-* headers) used by conditional routing.
+	Metadata map[string]string
 }
 
 // resolveRoute performs route resolution (Step 3) shared between stream and non-stream paths.
@@ -244,7 +247,7 @@ func (p *DataPipeline) resolveRoute(ctx context.Context, pCtx *PipelineContext, 
 	if p.resolver == nil {
 		return nil, normalize.ErrModelNotFound
 	}
-	route, err := p.resolver.Resolve(ctx, pCtx.OrgID, model)
+	route, err := p.resolver.ResolveWithMetadata(ctx, pCtx.OrgID, model, pCtx.Metadata)
 	if err != nil {
 		p.metrics.RecordRequest("unknown", model, "404", "model_not_found")
 		return nil, err

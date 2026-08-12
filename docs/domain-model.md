@@ -228,7 +228,7 @@ Explicit mapping from client-facing model name to upstream targets.
 | `organization_id` | UUID | FK, required | |
 | `name` | string | optional | |
 | `match_model` | string | required | Client model name/alias |
-| `strategy` | enum | `explicit` \| `failover` | v0.1 strategy |
+| `strategy` | enum | `explicit` \| `failover` \| `weighted` \| `round_robin` \| `canary` | See below |
 | `targets` | ordered list | required | Provider/Model targets |
 | `status` | enum | `active` \| `disabled` | |
 | `created_at` / `updated_at` | timestamp | | |
@@ -243,10 +243,32 @@ Explicit mapping from client-facing model name to upstream targets.
 ]
 ```
 
+#### Target Conditions (conditional routing / canary)
+
+Each target may declare `conditions` — a map of request attributes to expected
+values. A target is eligible only when every condition key matches a request
+attribute (from `X-BettaGate-*` request headers, lowercased); comma-separated
+values act as OR and matching is case-insensitive:
+
+```json
+[
+  { "provider_id": "...", "model_id": "...", "priority": 1, "weight": 90 },
+  { "provider_id": "...", "model_id": "...", "priority": 2, "weight": 10,
+    "conditions": { "tier": "gold,platinum" } }
+]
+```
+
+- `explicit`: single primary target.
+- `failover`: infrastructure-level only; same model (or operator-declared
+  capability-compatible targets). No default premium → cheap.
+- `weighted` / `round_robin`: Nginx-style smooth weighted distribution.
+- `canary`: conditional weighted split — combine `conditions` + `weight` to send
+  a small share of matching traffic to a new target.
+
 **Rules (Capability Sacred):**
 - `explicit`: single primary target.
 - `failover`: infrastructure-level only; same model (or operator-declared capability-compatible targets). No default premium → cheap.
-- Weighted load balancing is not a v0.1 requirement.
+- Weighted load balancing (`weighted` / `round_robin` / `canary`) is supported.
 
 ---
 

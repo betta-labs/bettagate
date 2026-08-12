@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,11 +65,12 @@ func (r *MemoryResolver) ListMatchModels(orgID string) []ModelAlias {
 }
 
 type RouteTarget struct {
-	ProviderID    string `json:"provider_id"`
-	ModelID       string `json:"model_id"`
-	UpstreamModel string `json:"upstream_model"`
-	Priority      int    `json:"priority"` // Lower number = higher priority
-	Weight        int    `json:"weight"`   // Higher number = higher weight among same priority
+	ProviderID    string            `json:"provider_id"`
+	ModelID       string            `json:"model_id"`
+	UpstreamModel string            `json:"upstream_model"`
+	Priority      int               `json:"priority"` // Lower number = higher priority
+	Weight        int               `json:"weight"`   // Higher number = higher weight among same priority
+	Conditions    map[string]string `json:"conditions,omitempty"`
 }
 
 type ResolvedRoute struct {
@@ -87,6 +89,9 @@ func (r *ResolvedRoute) PrimaryTarget() (*RouteTarget, error) {
 
 type Resolver interface {
 	Resolve(ctx context.Context, orgID string, modelAlias string) (*ResolvedRoute, error)
+	// ResolveWithMetadata resolves a route honoring request attributes
+	// (e.g. tier/canary headers) for conditional routing.
+	ResolveWithMetadata(ctx context.Context, orgID, modelAlias string, attrs map[string]string) (*ResolvedRoute, error)
 	RegisterRule(rule *routing.Rule, targets []RouteTarget)
 	// UnregisterRule removes a previously registered rule from memory so
 	// deletions take effect immediately instead of waiting for a restart.
@@ -174,6 +179,13 @@ func (r *MemoryResolver) RegisterResolvedRoute(route *ResolvedRoute) {
 }
 
 func (r *MemoryResolver) Resolve(ctx context.Context, orgID string, modelAlias string) (*ResolvedRoute, error) {
+	return r.ResolveWithMetadata(ctx, orgID, modelAlias, nil)
+}
+
+// ResolveWithMetadata returns the route for the model alias, with targets
+// filtered to those whose conditions match the request attributes. Targets
+// without conditions always match.
+func (r *MemoryResolver) ResolveWithMetadata(ctx context.Context, orgID, modelAlias string, attrs map[string]string) (*ResolvedRoute, error) {
 	if orgID == "" {
 		return nil, fmt.Errorf("routing: orgID is required")
 	}
@@ -187,22 +199,73 @@ func (r *MemoryResolver) Resolve(ctx context.Context, orgID string, modelAlias s
 	// 1. Try exact org rules
 	if orgRules, ok := r.rules[orgID]; ok {
 		if route, ok := orgRules[modelAlias]; ok {
-			return route, nil
+			return r.filterConditions(route, attrs), nil
 		}
 		if route, ok := orgRules["*"]; ok {
-			return route, nil
+			return r.filterConditions(route, attrs), nil
 		}
 	}
 
 	// 2. Fallback to global wildcard org ("*") rules
 	if globalRules, ok := r.rules["*"]; ok {
 		if route, ok := globalRules[modelAlias]; ok {
-			return route, nil
+			return r.filterConditions(route, attrs), nil
 		}
 		if route, ok := globalRules["*"]; ok {
-			return route, nil
+			return r.filterConditions(route, attrs), nil
 		}
 	}
 
 	return nil, normalize.ErrModelNotFound
+}
+
+// filterConditions returns a copy of the route containing only targets whose
+// conditions match the request attributes. The original route is untouched so
+// the same registered route can serve different attribute sets concurrently.
+func (r *MemoryResolver) filterConditions(route *ResolvedRoute, attrs map[string]string) *ResolvedRoute {
+	if route == nil || len(route.Targets) == 0 {
+		return route
+	}
+	hasConditions := false
+	for _, t := range route.Targets {
+		if len(t.Conditions) > 0 {
+			hasConditions = true
+			break
+		}
+	}
+	if !hasConditions {
+		return route
+	}
+
+	filtered := make([]RouteTarget, 0, len(route.Targets))
+	for _, t := range route.Targets {
+		if targetMatches(t.Conditions, attrs) {
+			filtered = append(filtered, t)
+		}
+	}
+	cp := *route
+	cp.Targets = filtered
+	return &cp
+}
+
+// targetMatches reports whether every condition key matches an attribute value.
+// Comma-separated condition values act as OR (e.g. "gold,platinum").
+func targetMatches(conditions, attrs map[string]string) bool {
+	for key, expected := range conditions {
+		actual, ok := attrs[key]
+		if !ok {
+			return false
+		}
+		matched := false
+		for _, want := range strings.Split(expected, ",") {
+			if strings.EqualFold(strings.TrimSpace(want), strings.TrimSpace(actual)) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
 }

@@ -32,7 +32,8 @@
 | Redis 熔断状态共享 | ✅ | `CircuitStateStore` 接口 + Redis 实现（open 状态带 TTL 持久化、成功即清除），多副本共享熔断；无 Redis 时回退内存态；见 `internal/routing/circuit.go`、`redis_store.go` |
 | RBAC org 成员级隔离 | ✅ | `user_organizations` 成员表（`migrations/000006_org_members.up.sql`）+ `AdminAuthMiddleware.OrgLookup` 注入成员上下文；非平台管理员（`BG_SSO_DEFAULT_ROLE=user` 时）只能操作所属 org，敏感 handler（provider/apikey/application/budget/routing）写操作与列表均按成员范围过滤，无上下文时 fail-closed 403；成员管理 API 待补 |
 | 语义缓存 | ✅ | `internal/cache`：Embedder + Store（MemoryStore/RedisStore）+ 余弦相似度；管线只缓存确定性（temperature=0/未设）、非流式、无工具、无多模态、无 PII 的请求；`BG_CACHE_*` 环境变量启用（阈值/TTL/嵌入模型）；命中产出 `cache_hit` usage 事件与 Prometheus 指标 |
-| 条件路由 / Bedrock 流式 / 成员管理 API | ❌ | 属于 Phase 3（P2）/ 后续工作 |
+| 条件路由 / Canary | ✅ | Target 支持 `conditions`（`X-BettaGate-*` 请求头 → 属性，精确/逗号 OR/大小写不敏感匹配）；策略扩展 `weighted`/`round_robin`/`canary`（迁移 000007）；resolver 按属性过滤目标，canary 权重走 Smooth WRR；Web 控制台可配置 |
+| Bedrock 流式 / 成员管理 API | ❌ | 属于后续工作 |
 
 ---
 
@@ -201,7 +202,7 @@ Next.js 14 + React 18，**可用非脚手架**。`web/lib/api.ts` 是真实类�
 
 ### P2 — 向控制层演进（Portkey 级差异化能力）
 
-10. **条件路由（Conditional Routing）**：基于 metadata/请求特征（如模型能力、上下文长度、用户标签）动态选路。当前只有 explicit/failover/weighted，缺 Portkey 的条件分发与 canary。
+10. **条件路由（Conditional Routing）**：基于 metadata/请求特征（如模型能力、上下文长度、用户标签）动态选路。✅ 已落地 Target 级 conditions（`X-BettaGate-*` 头）+ `weighted`/`round_robin`/`canary` 策略；后续可扩展模型能力/上下文长度等条件源。
 
 11. **语义缓存（Semantic Cache）**：相似请求命中缓存降本降延迟。这是 Portkey 相对 one-api/TokenHub 的显著差异点，也是 FinOps 价值高地。
 

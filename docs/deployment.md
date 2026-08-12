@@ -57,3 +57,29 @@ export BG_CACHE_TTL=24h
 Cache hits emit `usage_available=true` usage events with
 `metadata.cache_hit=true` and expose `gateway_cache_hits_total` /
 `gateway_cache_misses_total` Prometheus metrics.
+
+## Conditional Routing & Canary
+
+Routing rule targets may declare `conditions` matched against request
+attributes derived from `X-BettaGate-*` headers (lowercased). Example: a canary
+rule for `gpt-4o` sends 10% of `tier=gold` traffic to the new model:
+
+```json
+{
+  "match_model": "gpt-4o",
+  "strategy": "canary",
+  "targets": [
+    { "provider_id": "stable", "model_id": "gpt-4o", "priority": 1, "weight": 90 },
+    { "provider_id": "canary", "model_id": "gpt-4o-2026-08", "priority": 2, "weight": 10,
+      "conditions": { "tier": "gold" } }
+  ]
+}
+```
+
+```bash
+curl -X POST http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-..." \
+  -H "Content-Type: application/json" \
+  -H "X-BettaGate-Tier: gold" \
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"hello"}]}'
+```

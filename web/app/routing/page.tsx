@@ -12,10 +12,11 @@ export default function RoutingRulesPage() {
 
   // Form State
   const [matchModel, setMatchModel] = useState('gpt-4o');
-  const [strategy, setStrategy] = useState<'explicit' | 'failover'>('failover');
+  const [strategy, setStrategy] = useState<'explicit' | 'failover' | 'weighted' | 'round_robin' | 'canary'>('failover');
   const [targets, setTargets] = useState<RouteTarget[]>([
     { provider_id: '', model_id: 'gpt-4o-2024-08-06', priority: 1, weight: 100 },
   ]);
+  const [conditionsText, setConditionsText] = useState<string[]>(['']);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -27,6 +28,7 @@ export default function RoutingRulesPage() {
       setProviders(pRes);
       if (pRes.length > 0 && !targets[0].provider_id) {
         setTargets([{ provider_id: pRes[0].id, model_id: 'gpt-4o-2024-08-06', priority: 1, weight: 100 }]);
+        setConditionsText(['']);
       }
     } catch (err: any) {
       console.error(err);
@@ -43,11 +45,13 @@ export default function RoutingRulesPage() {
     const nextPriority = targets.length + 1;
     const defaultProv = providers[0]?.id || '';
     setTargets([...targets, { provider_id: defaultProv, model_id: 'gpt-4o-2024-08-06', priority: nextPriority, weight: 100 }]);
+    setConditionsText([...conditionsText, '']);
   };
 
   const removeTargetRow = (index: number) => {
     if (targets.length <= 1) return;
     setTargets(targets.filter((_, i) => i !== index));
+    setConditionsText(conditionsText.filter((_, i) => i !== index));
   };
 
   const updateTargetField = (index: number, field: keyof RouteTarget, val: any) => {
@@ -66,15 +70,27 @@ export default function RoutingRulesPage() {
 
     setSubmitting(true);
     try {
+      const parsedTargets = targets.map((t, i) => {
+        const raw = (conditionsText[i] || '').trim();
+        let conditions: Record<string, string> | undefined;
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            conditions = parsed;
+          }
+        }
+        return { ...t, conditions };
+      });
       await api.createRoutingRule({
         match_model: matchModel,
         strategy,
-        targets,
+        targets: parsedTargets,
       });
       setShowModal(false);
+      setConditionsText(['']);
       loadData();
     } catch (err: any) {
-      setError(err.message || 'Failed to create rule');
+      setError(err.message || 'Failed to create rule (conditions must be valid JSON, e.g. {"tier":"gold"})');
     } finally {
       setSubmitting(false);
     }
@@ -224,6 +240,9 @@ export default function RoutingRulesPage() {
                 <select className="form-select" value={strategy} onChange={(e: any) => setStrategy(e.target.value)}>
                   <option value="failover">Failover (Priority + Smooth WRR Weight)</option>
                   <option value="explicit">Explicit Single Target</option>
+                  <option value="weighted">Weighted (Smooth WRR Distribution)</option>
+                  <option value="round_robin">Round Robin (Even Distribution)</option>
+                  <option value="canary">Canary (Conditional Weighted Split)</option>
                 </select>
               </div>
 
@@ -237,7 +256,7 @@ export default function RoutingRulesPage() {
                 </div>
 
                 {targets.map((t, idx) => (
-                  <div key={idx} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.6rem', alignItems: 'center' }}>
+                  <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.6rem', alignItems: 'center' }}>
                     <select
                       className="form-select"
                       style={{ flex: 2 }}
@@ -278,6 +297,18 @@ export default function RoutingRulesPage() {
                       title="Weight (e.g. 100)"
                       value={t.weight || 100}
                       onChange={(e) => updateTargetField(idx, 'weight', parseInt(e.target.value) || 100)}
+                    />
+
+                    <input
+                      className="form-input"
+                      style={{ flex: '1 1 100%' }}
+                      placeholder='Conditions JSON (optional), e.g. {"tier":"gold"} — matches X-BettaGate-Tier header'
+                      value={conditionsText[idx] || ''}
+                      onChange={(e) => {
+                        const next = [...conditionsText];
+                        next[idx] = e.target.value;
+                        setConditionsText(next);
+                      }}
                     />
 
                     {targets.length > 1 && (

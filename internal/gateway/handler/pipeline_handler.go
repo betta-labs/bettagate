@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
@@ -23,6 +24,33 @@ import (
 type PipelineChatHandler struct {
 	Pipeline *pipeline.DataPipeline
 	Log      *logger.Logger
+}
+
+const bettaGateHeaderPrefix = "X-BettaGate-"
+const bettaGateHeaderPrefixLower = "x-bettagate-"
+
+// extractRouteMetadata reads X-BettaGate-* request headers into routing
+// attributes (e.g. X-BettaGate-Tier: gold -> {"tier": "gold"}) used by
+// conditional routing / canary rules.
+func extractRouteMetadata(r *http.Request) map[string]string {
+	var meta map[string]string
+	for name, values := range r.Header {
+		if len(values) == 0 {
+			continue
+		}
+		// Go canonicalizes header keys (X-BettaGate-Tier -> X-Bettagate-Tier),
+		// so match case-insensitively.
+		lower := strings.ToLower(name)
+		if !strings.HasPrefix(lower, bettaGateHeaderPrefixLower) {
+			continue
+		}
+		key := strings.TrimPrefix(lower, bettaGateHeaderPrefixLower)
+		if meta == nil {
+			meta = make(map[string]string)
+		}
+		meta[key] = values[0]
+	}
+	return meta
 }
 
 func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +100,7 @@ func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Req
 		AppID:     appID,
 		APIKeyID:  keyIDPtr,
 		RequestID: reqID,
+		Metadata:  extractRouteMetadata(r),
 	}
 
 	preq := body.toProviderRequest()
@@ -300,6 +329,7 @@ func (h *PipelineChatHandler) Embeddings(w http.ResponseWriter, r *http.Request)
 		AppID:     appID,
 		APIKeyID:  keyIDPtr,
 		RequestID: reqID,
+		Metadata:  extractRouteMetadata(r),
 	}
 
 	preq := &provider.EmbeddingRequest{

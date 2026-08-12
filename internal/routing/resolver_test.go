@@ -126,3 +126,72 @@ func TestMemoryResolverUnregisterRule(t *testing.T) {
 		t.Errorf("org-1 gpt-4o should fall back to global rule, got %v", err)
 	}
 }
+
+func TestMemoryResolver_ConditionalRouting(t *testing.T) {
+	resolver := NewMemoryResolver()
+	resolver.RegisterResolvedRoute(&ResolvedRoute{
+		OrgID:      "org-1",
+		MatchModel: "gpt-4o",
+		Strategy:   "canary",
+		Targets: []RouteTarget{
+			{ProviderID: "stable", ModelID: "gpt-4o", Weight: 90},
+			{ProviderID: "gold-canary", ModelID: "gpt-4o", Weight: 10, Conditions: map[string]string{"tier": "gold"}},
+			{ProviderID: "silver-canary", ModelID: "gpt-4o", Weight: 10, Conditions: map[string]string{"tier": "silver"}},
+		},
+	})
+
+	ids := func(route *ResolvedRoute, err error) ([]string, error) {
+		if err != nil {
+			return nil, err
+		}
+		out := make([]string, 0, len(route.Targets))
+		for _, t := range route.Targets {
+			out = append(out, t.ProviderID)
+		}
+		return out, nil
+	}
+
+	// No attributes: only the unconditional stable target is eligible.
+	got, err := ids(resolver.ResolveWithMetadata(context.Background(), "org-1", "gpt-4o", nil))
+	if err != nil {
+		t.Fatalf("resolve failed: %v", err)
+	}
+	if len(got) != 1 || got[0] != "stable" {
+		t.Errorf("expected only stable target, got %v", got)
+	}
+
+	// tier=gold: stable + gold canary.
+	got, err = ids(resolver.ResolveWithMetadata(context.Background(), "org-1", "gpt-4o", map[string]string{"tier": "gold"}))
+	if err != nil {
+		t.Fatalf("resolve failed: %v", err)
+	}
+	if len(got) != 2 || got[1] != "gold-canary" {
+		t.Errorf("expected stable+gold-canary, got %v", got)
+	}
+
+	// tier=platinum: no canary matches -> only stable.
+	got, err = ids(resolver.ResolveWithMetadata(context.Background(), "org-1", "gpt-4o", map[string]string{"tier": "platinum"}))
+	if err != nil {
+		t.Fatalf("resolve failed: %v", err)
+	}
+	if len(got) != 1 || got[0] != "stable" {
+		t.Errorf("expected only stable for platinum, got %v", got)
+	}
+}
+
+func TestTargetMatches_CommaORAndCaseInsensitive(t *testing.T) {
+	conds := map[string]string{"tier": "gold,platinum", "region": "cn"}
+
+	if !targetMatches(conds, map[string]string{"tier": "gold", "region": "cn"}) {
+		t.Error("expected gold/cn to match")
+	}
+	if !targetMatches(conds, map[string]string{"tier": "PLATINUM", "region": "CN"}) {
+		t.Error("expected case-insensitive match")
+	}
+	if targetMatches(conds, map[string]string{"tier": "bronze", "region": "cn"}) {
+		t.Error("bronze must not match")
+	}
+	if targetMatches(conds, map[string]string{"tier": "gold"}) {
+		t.Error("missing region must not match")
+	}
+}

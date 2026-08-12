@@ -80,6 +80,7 @@ func (h *RoutingHandler) Create(w http.ResponseWriter, r *http.Request) {
 				UpstreamModel: t.ModelID,
 				Priority:      t.Priority,
 				Weight:        t.Weight,
+				Conditions:    t.Conditions,
 			}
 		}
 		h.resolver.RegisterRule(rule, routeTargets)
@@ -231,6 +232,7 @@ func (h *RoutingHandler) Update(w http.ResponseWriter, r *http.Request) {
 				UpstreamModel: t.ModelID,
 				Priority:      t.Priority,
 				Weight:        t.Weight,
+				Conditions:    t.Conditions,
 			}
 		}
 		h.resolver.RegisterRule(rule, routeTargets)
