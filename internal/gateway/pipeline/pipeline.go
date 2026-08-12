@@ -2,11 +2,13 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/betta-labs/bettagate/internal/cache"
 	"github.com/betta-labs/bettagate/internal/domain/usage"
 	"github.com/betta-labs/bettagate/internal/gateway/guardrail"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
@@ -32,6 +34,7 @@ type DataPipeline struct {
 	metrics          *observability.Metrics
 	usageChan        chan *usage.UsageEvent
 	breakers         *routing.CircuitBreakerRegistry
+	cache            *cache.SemanticCache
 	wrrSelector      *routing.SmoothWeightedSelector
 	prioritySelector *routing.PrioritySelector
 }
@@ -174,6 +177,61 @@ func (p *DataPipeline) Breakers() *routing.CircuitBreakerRegistry {
 	return p.breakers
 }
 
+// SetCache attaches the semantic response cache. The cache is a best-effort
+// optimization: failures disable it per request without failing the call.
+func (p *DataPipeline) SetCache(c *cache.SemanticCache) {
+	p.cache = c
+}
+
+// cacheModelKey scopes cached responses to (organization, client model) so
+// different orgs with different providers never share responses.
+func (p *DataPipeline) cacheModelKey(orgID, model string) string {
+	return orgID + "|" + model
+}
+
+// cacheable reports whether a request may be served from / stored into the
+// semantic cache. Only deterministic, non-streaming, tool-free, PII-free
+// single-answer requests are cached; everything else bypasses the cache.
+func (p *DataPipeline) cacheable(req *provider.ChatRequest, sessions []*pii.Session) bool {
+	if req == nil || req.Stream {
+		return false
+	}
+	if req.N != nil && *req.N > 1 {
+		return false
+	}
+	if len(req.Tools) > 0 || req.ToolChoice != nil {
+		return false
+	}
+	if req.Temperature != nil && *req.Temperature != 0 {
+		return false
+	}
+	if len(req.Messages) == 0 {
+		return false
+	}
+	for _, m := range req.Messages {
+		if len(m.Parts) > 0 {
+			return false // multimodal content skipped
+		}
+	}
+	for _, s := range sessions {
+		if s != nil && len(s.Forward) > 0 {
+			return false // PII present: never cache
+		}
+	}
+	return true
+}
+
+// cacheText returns the anonymized text used as the embedding input (the last
+// non-empty user message).
+func (p *DataPipeline) cacheText(msgs []provider.ChatMessage) (string, bool) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && strings.TrimSpace(msgs[i].Content) != "" {
+			return msgs[i].Content, true
+		}
+	}
+	return "", false
+}
+
 type PipelineContext struct {
 	OrgID     string
 	AppID     *string
@@ -253,6 +311,41 @@ func (p *DataPipeline) ExecuteChat(
 
 	var lastErr error
 
+	// Step 3b: Semantic cache lookup (non-streaming deterministic requests).
+	var cacheQ *cache.Query
+	if p.cache != nil {
+		if text, ok := p.cacheText(baseReq.Messages); ok && p.cacheable(req, piiSessions) {
+			cacheQ = p.cache.Begin(ctx, text)
+			if payload, hit, cErr := cacheQ.Get(p.cacheModelKey(pCtx.OrgID, req.Model)); cErr == nil && hit {
+				var cached provider.ChatResponse
+				if err := json.Unmarshal(payload, &cached); err == nil && len(cached.Choices) > 0 {
+					p.metrics.RecordCacheHit(req.Model)
+					latencyMs := time.Since(start).Milliseconds()
+					target := route.Targets[0]
+					p.emitUsageEvent(&usage.UsageEvent{
+						RequestID:      pCtx.RequestID,
+						OrgID:          pCtx.OrgID,
+						APIKeyID:       pCtx.APIKeyID,
+						AppID:          pCtx.AppID,
+						ProviderID:     &target.ProviderID,
+						ModelID:        &target.ModelID,
+						InputTokens:    cached.Usage.PromptTokens,
+						OutputTokens:   cached.Usage.CompletionTokens,
+						TotalTokens:    cached.Usage.TotalTokens,
+						UsageAvailable: true,
+						EstimatedCost:  p.estimateCost(ctx, target.ModelID, cached.Usage.PromptTokens, cached.Usage.CompletionTokens),
+						LatencyMs:      &latencyMs,
+						Status:         "success",
+						Currency:       "USD",
+						Metadata:       map[string]any{"cache_hit": true, "cache_tokens": cached.Usage.TotalTokens},
+						CreatedAt:      time.Now(),
+					})
+					return &cached, nil
+				}
+			}
+		}
+	}
+
 	// Step 4 & 5: Failover loop across ordered targets (Model Capability Is Sacred — same model only)
 	for targetIdx, target := range p.getOrderedTargets(route) {
 		// Check circuit breaker
@@ -279,6 +372,14 @@ func (p *DataPipeline) ExecuteChat(
 			if chatErr == nil {
 				// Success! Record circuit success
 				p.breakers.Get(target.ProviderID).RecordSuccess()
+
+				// Store the response in the semantic cache (best-effort).
+				if cacheQ != nil {
+					p.metrics.RecordCacheMiss(req.Model)
+					if payload, mErr := json.Marshal(resp); mErr == nil {
+						_ = cacheQ.Put(p.cacheModelKey(pCtx.OrgID, req.Model), payload)
+					}
+				}
 
 				// Step 5b: Metrics
 				p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")

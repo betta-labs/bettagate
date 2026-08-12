@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	domainProvider "github.com/betta-labs/bettagate/internal/domain/provider"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/go-chi/chi/v5"
@@ -34,12 +35,17 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.OrgID == "" {
-		req.OrgID = "*"
+		req.OrgID = defaultOrgID
 	}
 	if req.Name == "" || req.BaseURL == "" || req.APIKey == "" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name, base_url and api_key are required", "missing_parameters")
 		return
 	}
+	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	if !ok {
+		return
+	}
+	req.OrgID = orgID
 
 	p := &domainProvider.Provider{
 		OrgID:   req.OrgID,
@@ -67,14 +73,21 @@ func (h *ProviderHandler) List(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainProvider.Provider{}})
 		return
 	}
-	orgID := r.URL.Query().Get("organization_id")
 	var providers []*domainProvider.Provider
 	var err error
 
-	if orgID == "" || orgID == "*" {
+	allowedOrgs, all := adminOrgScope(r)
+	if all {
 		providers, err = h.repo.ListAll(r.Context())
 	} else {
-		providers, err = h.repo.ListByOrgID(r.Context(), orgID)
+		for _, orgID := range allowedOrgs {
+			orgProviders, orgErr := h.repo.ListByOrgID(r.Context(), orgID)
+			if orgErr != nil {
+				err = orgErr
+				break
+			}
+			providers = append(providers, orgProviders...)
+		}
 	}
 
 	if err != nil {
@@ -126,6 +139,11 @@ func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
 	existing, err := h.repo.GetByID(r.Context(), id)
 	if err != nil || existing == nil {
 		normalize.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "provider not found", "not_found")
+		return
+	}
+	if !gwMiddleware.OrgAllowed(r.Context(), existing.OrgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have access to this organization", "forbidden")
 		return
 	}
 

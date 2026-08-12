@@ -19,10 +19,15 @@ type SSOHandler struct {
 	userRepo     *postgres.UserRepository
 	masterSecret string
 	providers    map[string]sso.OAuthProvider
+	defaultRole  string
 }
 
 func NewSSOHandler(userRepo *postgres.UserRepository, masterSecret string) *SSOHandler {
 	providers := make(map[string]sso.OAuthProvider)
+	defaultRole := strings.TrimSpace(os.Getenv("BG_SSO_DEFAULT_ROLE"))
+	if defaultRole == "" {
+		defaultRole = "admin"
+	}
 
 	// Register GitHub OAuth if configured
 	ghClientID := os.Getenv("BG_SSO_GITHUB_CLIENT_ID")
@@ -36,6 +41,7 @@ func NewSSOHandler(userRepo *postgres.UserRepository, masterSecret string) *SSOH
 		userRepo:     userRepo,
 		masterSecret: masterSecret,
 		providers:    providers,
+		defaultRole:  defaultRole,
 	}
 }
 
@@ -115,7 +121,7 @@ func (h *SSOHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Upsert User & OAuth Identity
-	userObj, err := h.userRepo.UpsertUser(r.Context(), profile.Email, profile.Name, profile.AvatarURL)
+	userObj, err := h.userRepo.UpsertUserWithRole(r.Context(), profile.Email, profile.Name, profile.AvatarURL, h.defaultRole)
 	if err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "user_upsert_failed")
 		return

@@ -2,90 +2,16 @@ package routing
 
 import (
 	"fmt"
-	"net"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/betta-labs/bettagate/internal/redisclient"
 )
-
-// RedisClient is a lightweight, zero-dependency Redis RESP client.
-type RedisClient struct {
-	addr    string
-	timeout time.Duration
-	mu      sync.Mutex
-	conn    net.Conn
-}
-
-func NewRedisClient(addr string) *RedisClient {
-	if addr == "" {
-		return nil
-	}
-	return &RedisClient{
-		addr:    addr,
-		timeout: 150 * time.Millisecond,
-	}
-}
-
-func (c *RedisClient) getConn() (net.Conn, error) {
-	if c.conn != nil {
-		return c.conn, nil
-	}
-	conn, err := net.DialTimeout("tcp", c.addr, c.timeout)
-	if err != nil {
-		return nil, err
-	}
-	c.conn = conn
-	return conn, nil
-}
-
-func (c *RedisClient) closeConn() {
-	if c.conn != nil {
-		c.conn.Close()
-		c.conn = nil
-	}
-}
-
-// Do executes a raw Redis command using RESP protocol.
-func (c *RedisClient) Do(args ...string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	conn, err := c.getConn()
-	if err != nil {
-		return "", err
-	}
-
-	_ = conn.SetDeadline(time.Now().Add(c.timeout))
-
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("*%d\r\n", len(args)))
-	for _, arg := range args {
-		sb.WriteString(fmt.Sprintf("$%d\r\n%s\r\n", len(arg), arg))
-	}
-
-	if _, err := conn.Write([]byte(sb.String())); err != nil {
-		c.closeConn()
-		return "", err
-	}
-
-	buf := make([]byte, 1024)
-	n, err := conn.Read(buf)
-	if err != nil {
-		c.closeConn()
-		return "", err
-	}
-
-	res := string(buf[:n])
-	if strings.HasPrefix(res, "-") {
-		return "", fmt.Errorf("redis error: %s", strings.TrimSpace(res))
-	}
-	return res, nil
-}
 
 // RedisDistributedStore manages distributed rate limits & circuit state in Redis.
 type RedisDistributedStore struct {
-	client   *RedisClient
+	client   *redisclient.Client
 	rpmLimit int
 }
 
@@ -93,7 +19,7 @@ var _ CircuitStateStore = (*RedisDistributedStore)(nil)
 
 func NewRedisDistributedStore(redisAddr string, rpmLimit int) *RedisDistributedStore {
 	return &RedisDistributedStore{
-		client:   NewRedisClient(redisAddr),
+		client:   redisclient.NewClient(redisAddr),
 		rpmLimit: rpmLimit,
 	}
 }

@@ -30,7 +30,9 @@
 | 预算无管理界面 / OpenAPI 缺端点 | ✅ | 新增 `/budgets` Web 页面；OpenAPI 补齐 organizations/applications/budgets/guardrails/webhooks/usage/auth |
 | OTel 链路不导出 | ✅ | 接入 OTLP HTTP exporter（`BG_OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT`），gateway 请求与 provider 执行均产出真实 span；上游经 tracing RoundTripper 自动注入 traceparent；见 `internal/observability/tracer.go`、`internal/provider/http_client.go` |
 | Redis 熔断状态共享 | ✅ | `CircuitStateStore` 接口 + Redis 实现（open 状态带 TTL 持久化、成功即清除），多副本共享熔断；无 Redis 时回退内存态；见 `internal/routing/circuit.go`、`redis_store.go` |
-| 语义缓存 / 条件路由 / RBAC org 成员隔离 / Bedrock 流式 | ❌ | 属于 Phase 3（P2）/ 后续工作 |
+| RBAC org 成员级隔离 | ✅ | `user_organizations` 成员表（`migrations/000006_org_members.up.sql`）+ `AdminAuthMiddleware.OrgLookup` 注入成员上下文；非平台管理员（`BG_SSO_DEFAULT_ROLE=user` 时）只能操作所属 org，敏感 handler（provider/apikey/application/budget/routing）写操作与列表均按成员范围过滤，无上下文时 fail-closed 403；成员管理 API 待补 |
+| 语义缓存 | ✅ | `internal/cache`：Embedder + Store（MemoryStore/RedisStore）+ 余弦相似度；管线只缓存确定性（temperature=0/未设）、非流式、无工具、无多模态、无 PII 的请求；`BG_CACHE_*` 环境变量启用（阈值/TTL/嵌入模型）；命中产出 `cache_hit` usage 事件与 Prometheus 指标 |
+| 条件路由 / Bedrock 流式 / 成员管理 API | ❌ | 属于 Phase 3（P2）/ 后续工作 |
 
 ---
 

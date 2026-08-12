@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 	chiMiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/betta-labs/bettagate/internal/cache"
 	"github.com/betta-labs/bettagate/internal/config"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
 	gwHandler "github.com/betta-labs/bettagate/internal/gateway/handler"
@@ -24,6 +26,7 @@ import (
 	"github.com/betta-labs/bettagate/internal/observability"
 	"github.com/betta-labs/bettagate/internal/observability/logger"
 	"github.com/betta-labs/bettagate/internal/provider"
+	"github.com/betta-labs/bettagate/internal/provider/openai"
 	_ "github.com/betta-labs/bettagate/internal/provider/register" // wire all provider constructors
 	repoPostgres "github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/betta-labs/bettagate/internal/routing"
@@ -299,6 +302,59 @@ func New(cfg *config.Config) (*App, error) {
 		circuitBreakers.SetStateStore(redisStore)
 	}
 
+	// --- Semantic response cache (optional, Portkey-style cost/latency lever) ---
+	if os.Getenv("BG_CACHE_ENABLED") == "true" {
+		embedModel := os.Getenv("BG_CACHE_EMBEDDING_MODEL")
+		embedBase := os.Getenv("BG_CACHE_EMBEDDING_BASE_URL")
+		embedKey := os.Getenv("BG_CACHE_EMBEDDING_API_KEY")
+		if embedModel != "" && embedBase != "" && embedKey != "" {
+			embedClient := openai.NewClient("cache-embedder", "CacheEmbedder", embedBase, embedKey, provider.GetSharedHTTPClient())
+			embedder := cache.EmbedderFunc(func(ctx context.Context, text string) ([]float32, error) {
+				resp, err := embedClient.Embeddings(ctx, &provider.EmbeddingRequest{Model: embedModel, Input: []string{text}})
+				if err != nil {
+					return nil, err
+				}
+				if len(resp.Data) == 0 || len(resp.Data[0].Embedding) == 0 {
+					return nil, fmt.Errorf("cache: empty embedding response")
+				}
+				vec := make([]float32, len(resp.Data[0].Embedding))
+				for i, v := range resp.Data[0].Embedding {
+					vec[i] = float32(v)
+				}
+				return vec, nil
+			})
+
+			var cacheStore cache.Store = cache.NewMemoryStore(cache.DefaultMaxEntries)
+			cacheStoreKind := "memory"
+			if redisAddr != "" {
+				cacheStore = cache.NewRedisStore(redisAddr)
+				cacheStoreKind = "redis"
+			}
+
+			threshold := cache.DefaultThreshold
+			if v := os.Getenv("BG_CACHE_SIMILARITY_THRESHOLD"); v != "" {
+				if f, parseErr := strconv.ParseFloat(v, 64); parseErr == nil {
+					threshold = f
+				}
+			}
+			ttl := cache.DefaultTTL
+			if v := os.Getenv("BG_CACHE_TTL"); v != "" {
+				if d, parseErr := time.ParseDuration(v); parseErr == nil {
+					ttl = d
+				}
+			}
+
+			dataPipeline.SetCache(cache.NewSemanticCache(embedder, cacheStore, threshold, ttl))
+			log.Info("semantic cache enabled",
+				logger.String("embedding_model", embedModel),
+				logger.Float64("similarity_threshold", threshold),
+				logger.String("store", cacheStoreKind),
+			)
+		} else {
+			log.Warn("BG_CACHE_ENABLED=true but BG_CACHE_EMBEDDING_MODEL/BASE_URL/API_KEY are not fully configured; semantic cache disabled")
+		}
+	}
+
 	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(orgID string) (*float64, *float64, float64, error) {
 		monthlyBudget, softRatio, ok := loadBudget(orgID)
 		if !ok {
@@ -406,6 +462,12 @@ func New(cfg *config.Config) (*App, error) {
 		MasterSecret: cfg.Security.MasterSecret,
 		AdminToken:   adminToken,
 		DevBypass:    devBypass,
+		OrgLookup: func(ctx context.Context, userID string) ([]string, error) {
+			if userRepo == nil {
+				return nil, nil
+			}
+			return userRepo.ListOrgIDs(ctx, userID)
+		},
 	})
 
 	adminRouter.Route("/api/v1", func(r chi.Router) {

@@ -11,15 +11,22 @@ import (
 )
 
 const (
-	ContextKeyAdminUserID contextKey = "admin_user_id"
-	ContextKeyAdminRole   contextKey = "admin_role"
+	ContextKeyAdminUserID  contextKey = "admin_user_id"
+	ContextKeyAdminRole    contextKey = "admin_role"
+	ContextKeyAdminOrgs    contextKey = "admin_orgs"
+	ContextKeyAdminAllOrgs contextKey = "admin_all_orgs"
 )
+
+// OrgMembershipLookup returns the organization IDs a user belongs to. It is
+// used to scope control-plane access for non-platform-admin SSO users.
+type OrgMembershipLookup func(ctx context.Context, userID string) ([]string, error)
 
 // AdminAuthConfig configures the control-plane admin auth middleware.
 type AdminAuthConfig struct {
 	MasterSecret string // SSO JWT signing secret (cfg.Security.MasterSecret)
 	AdminToken   string // Optional system access token (BG_ADMIN_TOKEN) for API automation
 	DevBypass    bool   // When true (dev only), allow unauthenticated access
+	OrgLookup    OrgMembershipLookup
 }
 
 // AdminAuthMiddleware protects control-plane management routes.
@@ -47,7 +54,9 @@ func AdminAuthMiddleware(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 			if cfg.AdminToken != "" {
 				if tok := bearerToken(r); tok != "" &&
 					subtle.ConstantTimeCompare([]byte(tok), []byte(cfg.AdminToken)) == 1 {
-					next.ServeHTTP(w, r.WithContext(WithAdminContext(r.Context(), "admin-token", "admin")))
+					ctx := WithAdminContext(r.Context(), "admin-token", "admin")
+					ctx = WithAdminOrgAccess(ctx, nil, true)
+					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
 			}
@@ -59,7 +68,22 @@ func AdminAuthMiddleware(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 					if role == "" {
 						role = "user"
 					}
-					next.ServeHTTP(w, r.WithContext(WithAdminContext(r.Context(), claims.Sub, role)))
+					ctx := WithAdminContext(r.Context(), claims.Sub, role)
+					if role == "admin" {
+						// Platform admins operate across all organizations.
+						ctx = WithAdminOrgAccess(ctx, nil, true)
+					} else if cfg.OrgLookup != nil {
+						orgs, lookupErr := cfg.OrgLookup(r.Context(), claims.Sub)
+						if lookupErr != nil {
+							normalize.WriteError(w, r, http.StatusUnauthorized, "auth_error",
+								"could not resolve organization access", "org_lookup_failed")
+							return
+						}
+						ctx = WithAdminOrgAccess(ctx, orgs, false)
+					} else {
+						ctx = WithAdminOrgAccess(ctx, nil, false)
+					}
+					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
 			}
@@ -111,6 +135,40 @@ func RequireAdminMutation(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// WithAdminOrgAccess stores the organizations the authenticated admin may
+// operate on. allOrgs=true grants unrestricted access (platform admin / system
+// token / dev bypass).
+func WithAdminOrgAccess(ctx context.Context, orgs []string, allOrgs bool) context.Context {
+	ctx = context.WithValue(ctx, ContextKeyAdminOrgs, orgs)
+	return context.WithValue(ctx, ContextKeyAdminAllOrgs, allOrgs)
+}
+
+// AdminOrgAccess returns the caller's allowed organizations. The boolean is
+// true when access is unrestricted (all orgs).
+func AdminOrgAccess(ctx context.Context) ([]string, bool) {
+	all, _ := ctx.Value(ContextKeyAdminAllOrgs).(bool)
+	orgs, _ := ctx.Value(ContextKeyAdminOrgs).([]string)
+	return orgs, all
+}
+
+// OrgAllowed reports whether the authenticated admin may operate on orgID.
+// Requests without any admin context are denied (fail closed).
+func OrgAllowed(ctx context.Context, orgID string) bool {
+	if orgID == "" {
+		return false
+	}
+	orgs, all := AdminOrgAccess(ctx)
+	if all {
+		return true
+	}
+	for _, o := range orgs {
+		if o == orgID {
+			return true
+		}
+	}
+	return false
 }
 
 // bearerToken extracts a trimmed Bearer token from the Authorization header.

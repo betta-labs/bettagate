@@ -34,12 +34,17 @@ func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.OrgID == "" || req.OrgID == "*" {
-		req.OrgID = "00000000-0000-0000-0000-000000000001"
+		req.OrgID = defaultOrgID
 	}
 	if req.Name == "" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name is required", "missing_parameters")
 		return
 	}
+	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	if !ok {
+		return
+	}
+	req.OrgID = orgID
 	if h.repo == nil {
 		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "application repository unavailable", "unavailable")
 		return
@@ -61,13 +66,20 @@ func (h *ApplicationHandler) List(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainApp.Application{}})
 		return
 	}
-	orgID := r.URL.Query().Get("organization_id")
 	var apps []*domainApp.Application
 	var err error
-	if orgID == "" || orgID == "*" {
+	allowedOrgs, all := adminOrgScope(r)
+	if all {
 		apps, err = h.repo.ListAll(r.Context())
 	} else {
-		apps, err = h.repo.ListByOrgID(r.Context(), orgID)
+		for _, orgID := range allowedOrgs {
+			orgApps, orgErr := h.repo.ListByOrgID(r.Context(), orgID)
+			if orgErr != nil {
+				err = orgErr
+				break
+			}
+			apps = append(apps, orgApps...)
+		}
 	}
 	if err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")

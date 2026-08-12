@@ -1,8 +1,11 @@
 package middleware
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,5 +168,58 @@ func TestRequireAdminMutation(t *testing.T) {
 	// Unauthenticated (no role in context) must not mutate either.
 	if code := run(http.MethodPut, ""); code != http.StatusForbidden {
 		t.Errorf("unauthenticated PUT: expected 403, got %d", code)
+	}
+}
+
+func TestAdminAuth_OrgMembershipScoping(t *testing.T) {
+	secret := "master-secret-32bytes!"
+
+	mw := AdminAuthMiddleware(AdminAuthConfig{
+		MasterSecret: secret,
+		OrgLookup: func(_ context.Context, userID string) ([]string, error) {
+			if userID == "org-user" {
+				return []string{"org-a"}, nil
+			}
+			return nil, nil
+		},
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		orgs, all := AdminOrgAccess(r.Context())
+		if all {
+			_, _ = w.Write([]byte("all"))
+			return
+		}
+		_, _ = fmt.Fprintf(w, "%s:%v:%v", strings.Join(orgs, ","), OrgAllowed(r.Context(), "org-a"), OrgAllowed(r.Context(), "org-b"))
+	}))
+
+	// Org-scoped user (role "user") sees only its member organizations.
+	token, err := sso.GenerateJWT("org-user", "user@bettagate.io", "Org User", "user", secret, time.Hour)
+	if err != nil {
+		t.Fatalf("generate jwt: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/providers", nil)
+	req.AddCookie(&http.Cookie{Name: "bg_session", Value: token})
+	mw.ServeHTTP(rec, req)
+	if body := rec.Body.String(); body != "org-a:true:false" {
+		t.Errorf("org-scoped access mismatch, got %q", body)
+	}
+
+	// Platform admin sees all organizations.
+	adminToken, err := sso.GenerateJWT("admin-user", "admin@bettagate.io", "Admin", "admin", secret, time.Hour)
+	if err != nil {
+		t.Fatalf("generate jwt: %v", err)
+	}
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/providers", nil)
+	req2.AddCookie(&http.Cookie{Name: "bg_session", Value: adminToken})
+	mw.ServeHTTP(rec2, req2)
+	if body := rec2.Body.String(); body != "all" {
+		t.Errorf("admin access mismatch, got %q", body)
+	}
+}
+
+func TestOrgAllowed_FailsClosedWithoutContext(t *testing.T) {
+	if OrgAllowed(context.Background(), "org-a") {
+		t.Error("expected OrgAllowed to fail closed without admin context")
 	}
 }

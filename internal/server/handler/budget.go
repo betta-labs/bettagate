@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	domainBudget "github.com/betta-labs/bettagate/internal/domain/budget"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 )
@@ -63,8 +64,13 @@ func (h *BudgetHandler) Upsert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.OrgID == "" || req.OrgID == "*" {
-		req.OrgID = "00000000-0000-0000-0000-000000000001"
+		req.OrgID = defaultOrgID
 	}
+	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	if !ok {
+		return
+	}
+	req.OrgID = orgID
 
 	b := &domainBudget.Budget{
 		OrgID:        req.OrgID,
@@ -96,6 +102,11 @@ func (h *BudgetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	orgID := r.URL.Query().Get("organization_id")
 	if orgID == "" || orgID == "*" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "organization_id is required", "missing_parameters")
+		return
+	}
+	if !gwMiddleware.OrgAllowed(r.Context(), orgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have access to this organization", "forbidden")
 		return
 	}
 

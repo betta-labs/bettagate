@@ -38,12 +38,17 @@ func (h *APIKeyHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.OrgID == "" || req.OrgID == "*" {
-		req.OrgID = "00000000-0000-0000-0000-000000000001"
+		req.OrgID = defaultOrgID
 	}
 	if req.Name == "" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name is required", "missing_parameters")
 		return
 	}
+	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	if !ok {
+		return
+	}
+	req.OrgID = orgID
 
 	rawKey, keyHash, maskedKey, err := auth.GenerateAPIKey(req.KeyPrefix)
 	if err != nil {
@@ -82,14 +87,21 @@ func (h *APIKeyHandler) List(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainAPIKey.APIKey{}})
 		return
 	}
-	orgID := r.URL.Query().Get("organization_id")
 	var keys []*domainAPIKey.APIKey
 	var err error
 
-	if orgID == "" || orgID == "*" {
+	allowedOrgs, all := adminOrgScope(r)
+	if all {
 		keys, err = h.repo.ListAll(r.Context())
 	} else {
-		keys, err = h.repo.ListByOrgID(r.Context(), orgID)
+		for _, orgID := range allowedOrgs {
+			orgKeys, orgErr := h.repo.ListByOrgID(r.Context(), orgID)
+			if orgErr != nil {
+				err = orgErr
+				break
+			}
+			keys = append(keys, orgKeys...)
+		}
 	}
 
 	if err != nil {

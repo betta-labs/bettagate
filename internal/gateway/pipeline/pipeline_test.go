@@ -4,9 +4,11 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/betta-labs/bettagate/internal/cache"
 	domainRouting "github.com/betta-labs/bettagate/internal/domain/routing"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
 	"github.com/betta-labs/bettagate/internal/observability"
@@ -21,12 +23,14 @@ import (
 type capturingProvider struct {
 	mu      sync.Mutex
 	lastReq *provider.ChatRequest
+	calls   atomic.Int32
 }
 
 func (c *capturingProvider) ID() string                  { return "cap-prov" }
 func (c *capturingProvider) Name() string                { return "capturing" }
 func (c *capturingProvider) Type() provider.ProviderType { return provider.ProviderTypeOpenAI }
 func (c *capturingProvider) Chat(_ context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {
+	c.calls.Add(1)
 	c.mu.Lock()
 	c.lastReq = req
 	c.mu.Unlock()
@@ -52,6 +56,89 @@ func (c *capturingProvider) LastRequest() *provider.ChatRequest {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.lastReq
+}
+
+func TestPipeline_SemanticCacheHitSkipsProvider(t *testing.T) {
+	pipeline, usageChan, capProv := newTestPipeline(nil)
+
+	vecFor := func(text string) []float32 {
+		v := make([]float32, 4)
+		for i, ch := range text {
+			v[i%4] += float32(ch)
+		}
+		return v
+	}
+	embedder := cache.EmbedderFunc(func(_ context.Context, text string) ([]float32, error) {
+		return vecFor(text), nil
+	})
+	pipeline.SetCache(cache.NewSemanticCache(embedder, cache.NewMemoryStore(10), 0.99, time.Minute))
+
+	req := &provider.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "cache me please"}},
+	}
+	pCtx := &PipelineContext{OrgID: "org-corp-1", RequestID: "req-cache-1"}
+
+	if _, err := pipeline.ExecuteChat(context.Background(), pCtx, req); err != nil {
+		t.Fatalf("first execution failed: %v", err)
+	}
+	if capProv.calls.Load() != 1 {
+		t.Fatalf("expected provider call on cache miss, got %d", capProv.calls.Load())
+	}
+
+	if _, err := pipeline.ExecuteChat(context.Background(), pCtx, req); err != nil {
+		t.Fatalf("second execution failed: %v", err)
+	}
+	if capProv.calls.Load() != 1 {
+		t.Errorf("expected cache hit to skip provider, got %d calls", capProv.calls.Load())
+	}
+
+	// First event belongs to the cache miss (no cache metadata)...
+	select {
+	case evt := <-usageChan:
+		if evt.Metadata != nil && evt.Metadata["cache_hit"] == true {
+			t.Errorf("unexpected cache_hit on miss event")
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timeout waiting for miss usage event")
+	}
+
+	// ...and the hit usage event must be marked with cache metadata.
+	select {
+	case evt := <-usageChan:
+		if evt.Metadata == nil || evt.Metadata["cache_hit"] != true {
+			t.Errorf("expected cache_hit metadata on hit usage event, got %+v", evt.Metadata)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timeout waiting for hit usage event")
+	}
+}
+
+func TestPipeline_SemanticCacheSkipsNonDeterministic(t *testing.T) {
+	pipeline, _, capProv := newTestPipeline(nil)
+
+	embedder := cache.EmbedderFunc(func(_ context.Context, text string) ([]float32, error) {
+		return []float32{1, 0, 0}, nil
+	})
+	pipeline.SetCache(cache.NewSemanticCache(embedder, cache.NewMemoryStore(10), 0.99, time.Minute))
+
+	temp := 0.7
+	req := &provider.ChatRequest{
+		Model:       "gpt-4o",
+		Temperature: &temp,
+		Messages:    []provider.ChatMessage{{Role: "user", Content: "non-deterministic"}},
+	}
+	pCtx := &PipelineContext{OrgID: "org-corp-1", RequestID: "req-cache-2"}
+
+	if _, err := pipeline.ExecuteChat(context.Background(), pCtx, req); err != nil {
+		t.Fatalf("execution failed: %v", err)
+	}
+	if _, err := pipeline.ExecuteChat(context.Background(), pCtx, req); err != nil {
+		t.Fatalf("execution failed: %v", err)
+	}
+	if capProv.calls.Load() != 2 {
+		t.Errorf("expected provider called twice for temperature>0, got %d", capProv.calls.Load())
+	}
 }
 
 func newTestPipeline(priceLookup PriceLookupFunc) (*DataPipeline, chan *domainUsage.UsageEvent, *capturingProvider) {

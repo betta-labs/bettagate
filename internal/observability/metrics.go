@@ -43,6 +43,8 @@ type Metrics struct {
 	requestsTotal *CounterVector
 	tokensTotal   *CounterVector
 	costTotal     *CounterVector
+	cacheHits     *CounterVector
+	cacheMisses   *CounterVector
 
 	// Gauges
 	activeRequests *GaugeVector
@@ -173,6 +175,8 @@ func NewMetrics() *Metrics {
 		requestsTotal:     newCounterVector(),
 		tokensTotal:       newCounterVector(),
 		costTotal:         newCounterVector(),
+		cacheHits:         newCounterVector(),
+		cacheMisses:       newCounterVector(),
 		activeRequests:    newGaugeVector(),
 		circuitState:      newGaugeVector(),
 		requestDurationMs: newHistogramVector(buckets),
@@ -234,6 +238,16 @@ func (m *Metrics) AddCost(provider, model, currency string, costUSD float64) {
 	}, microUSD)
 }
 
+// RecordCacheHit increments the semantic cache hit counter for a model.
+func (m *Metrics) RecordCacheHit(model string) {
+	m.cacheHits.Add(MetricLabels{"model": model}, 1)
+}
+
+// RecordCacheMiss increments the semantic cache miss counter for a model.
+func (m *Metrics) RecordCacheMiss(model string) {
+	m.cacheMisses.Add(MetricLabels{"model": model}, 1)
+}
+
 // IncActiveRequests increments currently in-flight requests.
 func (m *Metrics) IncActiveRequests(provider, model string) {
 	m.activeRequests.Inc(MetricLabels{
@@ -278,6 +292,30 @@ func (m *Metrics) RenderPrometheusText() string {
 		sb.WriteString(fmt.Sprintf("gateway_tokens_total%s %d %d\n", labelsStr, counter.Load(), now))
 	}
 	m.tokensTotal.mu.RUnlock()
+
+	sb.WriteString("# HELP gateway_cost_total Total estimated cost in micro-dollars.\n")
+	sb.WriteString("# TYPE gateway_cost_total counter\n")
+	m.costTotal.mu.RLock()
+	for labelsStr, counter := range m.costTotal.values {
+		sb.WriteString(fmt.Sprintf("gateway_cost_total%s %d %d\n", labelsStr, counter.Load(), now))
+	}
+	m.costTotal.mu.RUnlock()
+
+	sb.WriteString("# HELP gateway_cache_hits_total Semantic cache hits.\n")
+	sb.WriteString("# TYPE gateway_cache_hits_total counter\n")
+	m.cacheHits.mu.RLock()
+	for labelsStr, counter := range m.cacheHits.values {
+		sb.WriteString(fmt.Sprintf("gateway_cache_hits_total%s %d %d\n", labelsStr, counter.Load(), now))
+	}
+	m.cacheHits.mu.RUnlock()
+
+	sb.WriteString("# HELP gateway_cache_misses_total Semantic cache misses.\n")
+	sb.WriteString("# TYPE gateway_cache_misses_total counter\n")
+	m.cacheMisses.mu.RLock()
+	for labelsStr, counter := range m.cacheMisses.values {
+		sb.WriteString(fmt.Sprintf("gateway_cache_misses_total%s %d %d\n", labelsStr, counter.Load(), now))
+	}
+	m.cacheMisses.mu.RUnlock()
 
 	sb.WriteString("# HELP gateway_active_requests Currently active in-flight requests.\n")
 	sb.WriteString("# TYPE gateway_active_requests gauge\n")

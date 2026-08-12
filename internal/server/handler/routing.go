@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	domainRouting "github.com/betta-labs/bettagate/internal/domain/routing"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/betta-labs/bettagate/internal/routing"
@@ -39,12 +40,17 @@ func (h *RoutingHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.OrgID == "" {
-		req.OrgID = "*"
+		req.OrgID = defaultOrgID
 	}
 	if req.MatchModel == "" || len(req.Targets) == 0 {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "match_model and targets are required", "missing_parameters")
 		return
 	}
+	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	if !ok {
+		return
+	}
+	req.OrgID = orgID
 
 	if req.Strategy == "" {
 		req.Strategy = domainRouting.StrategyExplicit
@@ -186,6 +192,11 @@ func (h *RoutingHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.OrgID == "" {
 		req.OrgID = existing.OrgID
+	}
+	if !gwMiddleware.OrgAllowed(r.Context(), req.OrgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have access to this organization", "forbidden")
+		return
 	}
 	if req.Strategy == "" {
 		req.Strategy = existing.Strategy

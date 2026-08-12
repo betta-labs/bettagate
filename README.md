@@ -65,6 +65,7 @@ Client Request
 | **Distributed Rate Limiting & Circuit State** | Redis-backed sliding window RPM limiter and shared 3-state circuit state across replicas, with graceful in-memory fallback and health probing |
 | **Monthly Budget Quotas** | Per-Organization budgets via `/api/v1/budgets` (Soft 80% warning header + Hard 100% block), backed by model-price cost estimation on every usage event |
 | **Prompt Injection Guardrails** | Built-in heuristic jailbreak defense (DAN, system prompt leak) plus persisted custom rules, applied on **both** streaming and non-streaming paths with `block`, `log`, and `sanitize` actions |
+| **Semantic Cache** | Cosine-similarity response cache (in-memory or Redis-shared) that short-circuits deterministic, tool-free, PII-free requests — lower cost and latency; configurable threshold/TTL, cache-hit usage events and metrics |
 | **Enterprise SSO Login** | Single Sign-On via GitHub, Google, and Custom OIDC with Just-In-Time (JIT) user provisioning and JWT cookies |
 | **Webhook Notifications** | HMAC-SHA256 signed real-time Webhook alert engine with exponential backoff retries |
 | **Web Dashboard Console** | Modern Next.js 14 Dark Mode GUI for Providers, API Keys, Routing Rules, Models, Guardrails, Webhooks, and Usage Audit |

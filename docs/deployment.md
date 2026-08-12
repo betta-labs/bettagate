@@ -25,3 +25,35 @@ Span names: `gateway.chat_completions`, `gateway.embeddings` (request level) and
 The W3C `traceparent` header is propagated to upstream providers automatically,
 so traces span client → BettaGate → provider. Without an endpoint, tracing
 falls back to log-only propagation (no exporter, no overhead).
+
+## RBAC & Organization Scoping
+
+SSO users default to `global_role=admin` (platform admin, full control-plane
+access). To enable org-scoped isolation, set the default role for new SSO users
+to `user`; they will only see/manage organizations listed in
+`user_organizations` (backfilled to the default org by migration 000006):
+
+```bash
+export BG_SSO_DEFAULT_ROLE=user
+```
+
+## Semantic Cache
+
+The gateway can serve semantically similar requests from a response cache
+(in-memory, or Redis-shared when `BG_REDIS_ADDR` is set). Only deterministic
+(`temperature=0`/unset), non-streaming, tool-free, multimodal-free and PII-free
+requests are cached. Enable it by configuring an OpenAI-compatible embedding
+endpoint:
+
+```bash
+export BG_CACHE_ENABLED=true
+export BG_CACHE_EMBEDDING_MODEL=text-embedding-3-small
+export BG_CACHE_EMBEDDING_BASE_URL=https://api.openai.com/v1
+export BG_CACHE_EMBEDDING_API_KEY=sk-...
+export BG_CACHE_SIMILARITY_THRESHOLD=0.95
+export BG_CACHE_TTL=24h
+```
+
+Cache hits emit `usage_available=true` usage events with
+`metadata.cache_hit=true` and expose `gateway_cache_hits_total` /
+`gateway_cache_misses_total` Prometheus metrics.
