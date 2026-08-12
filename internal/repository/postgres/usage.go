@@ -1,0 +1,219 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
+)
+
+type UsageRepository struct {
+	pool *pgxpool.Pool
+}
+
+func NewUsageRepository(pool *pgxpool.Pool) *UsageRepository {
+	return &UsageRepository{pool: pool}
+}
+
+func (r *UsageRepository) Insert(ctx context.Context, evt *domainUsage.UsageEvent) error {
+	if evt == nil || evt.RequestID == "" || evt.OrgID == "" {
+		return errors.New("usage: invalid usage event struct")
+	}
+
+	metadataJSON, err := json.Marshal(evt.Metadata)
+	if err != nil {
+		metadataJSON = []byte("{}")
+	}
+
+	query := `
+		INSERT INTO usage_events (
+			id, request_id, organization_id, api_key_id, application_id, user_id, provider_id, model_id,
+			input_tokens, output_tokens, total_tokens, usage_available, estimated_cost, currency, latency_ms,
+			status, error_code, metadata, created_at
+		) VALUES (
+			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3::uuid, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12, $13, $14, $15,
+			$16, $17, $18, COALESCE(NULLIF($19, '0001-01-01T00:00:00Z'::timestamptz), now())
+		) RETURNING id, created_at
+	`
+
+	err = r.pool.QueryRow(ctx, query,
+		evt.ID,
+		evt.RequestID,
+		evt.OrgID,
+		evt.APIKeyID,
+		evt.AppID,
+		evt.UserID,
+		evt.ProviderID,
+		evt.ModelID,
+		evt.InputTokens,
+		evt.OutputTokens,
+		evt.TotalTokens,
+		evt.UsageAvailable,
+		evt.EstimatedCost,
+		evt.Currency,
+		evt.LatencyMs,
+		evt.Status,
+		evt.ErrorCode,
+		metadataJSON,
+		evt.CreatedAt,
+	).Scan(&evt.ID, &evt.CreatedAt)
+
+	if err != nil {
+		return fmt.Errorf("usage: failed to insert usage event: %w", err)
+	}
+	return nil
+}
+
+func (r *UsageRepository) BatchInsert(ctx context.Context, events []*domainUsage.UsageEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+
+	batch := &pgx.Batch{}
+	query := `
+		INSERT INTO usage_events (
+			id, request_id, organization_id, api_key_id, application_id, user_id, provider_id, model_id,
+			input_tokens, output_tokens, total_tokens, usage_available, estimated_cost, currency, latency_ms,
+			status, error_code, metadata, created_at
+		) VALUES (
+			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3::uuid, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12, $13, $14, $15,
+			$16, $17, $18, COALESCE(NULLIF($19, '0001-01-01T00:00:00Z'::timestamptz), now())
+		)
+	`
+
+	for _, evt := range events {
+		metadataJSON, _ := json.Marshal(evt.Metadata)
+		batch.Queue(query,
+			evt.ID, evt.RequestID, evt.OrgID, evt.APIKeyID, evt.AppID, evt.UserID, evt.ProviderID, evt.ModelID,
+			evt.InputTokens, evt.OutputTokens, evt.TotalTokens, evt.UsageAvailable, evt.EstimatedCost, evt.Currency, evt.LatencyMs,
+			evt.Status, evt.ErrorCode, metadataJSON, evt.CreatedAt,
+		)
+	}
+
+	br := r.pool.SendBatch(ctx, batch)
+	defer br.Close()
+
+	for i := 0; i < len(events); i++ {
+		_, err := br.Exec()
+		if err != nil {
+			return fmt.Errorf("usage: batch insert failed on item %d: %w", i, err)
+		}
+	}
+
+	return nil
+}
+
+func (r *UsageRepository) GetSummary(ctx context.Context, orgID string, from, to time.Time) (*domainUsage.UsageSummary, error) {
+	query := `
+		SELECT
+			COALESCE(COUNT(*), 0) AS total_requests,
+			COALESCE(SUM(input_tokens), 0) AS total_prompt_tokens,
+			COALESCE(SUM(output_tokens), 0) AS total_completion_tokens,
+			COALESCE(SUM(total_tokens), 0) AS total_tokens,
+			COALESCE(SUM(estimated_cost), 0.0) AS total_cost
+		FROM usage_events
+		WHERE organization_id = $1::uuid AND created_at >= $2 AND created_at <= $3
+	`
+
+	summary := &domainUsage.UsageSummary{
+		OrgID:       orgID,
+		PeriodStart: from,
+		PeriodEnd:   to,
+	}
+
+	err := r.pool.QueryRow(ctx, query, orgID, from, to).Scan(
+		&summary.TotalRequests,
+		&summary.TotalPromptTokens,
+		&summary.TotalCompletionTokens,
+		&summary.TotalTokens,
+		&summary.TotalCost,
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("usage: query summary failed: %w", err)
+	}
+
+	return summary, nil
+}
+
+func (r *UsageRepository) GetAppSummary(ctx context.Context, appID string, from, to time.Time) (*domainUsage.UsageSummary, error) {
+	query := `
+		SELECT
+			COALESCE(COUNT(*), 0) AS total_requests,
+			COALESCE(SUM(input_tokens), 0) AS total_prompt_tokens,
+			COALESCE(SUM(output_tokens), 0) AS total_completion_tokens,
+			COALESCE(SUM(total_tokens), 0) AS total_tokens,
+			COALESCE(SUM(estimated_cost), 0.0) AS total_cost
+		FROM usage_events
+		WHERE application_id = $1::uuid AND created_at >= $2 AND created_at <= $3
+	`
+
+	summary := &domainUsage.UsageSummary{
+		AppID:       &appID,
+		PeriodStart: from,
+		PeriodEnd:   to,
+	}
+
+	err := r.pool.QueryRow(ctx, query, appID, from, to).Scan(
+		&summary.TotalRequests,
+		&summary.TotalPromptTokens,
+		&summary.TotalCompletionTokens,
+		&summary.TotalTokens,
+		&summary.TotalCost,
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("usage: query app summary failed: %w", err)
+	}
+
+	return summary, nil
+}
+
+func (r *UsageRepository) ListEvents(ctx context.Context, limit int) ([]*domainUsage.UsageEvent, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+
+	query := `
+		SELECT id, request_id, organization_id, api_key_id, application_id, user_id, provider_id, model_id,
+		       input_tokens, output_tokens, total_tokens, usage_available, estimated_cost, currency, latency_ms,
+		       status, error_code, metadata, created_at
+		FROM usage_events
+		ORDER BY created_at DESC
+		LIMIT $1
+	`
+
+	rows, err := r.pool.Query(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("usage: list events failed: %w", err)
+	}
+	defer rows.Close()
+
+	var events []*domainUsage.UsageEvent
+	for rows.Next() {
+		var evt domainUsage.UsageEvent
+		var metadataJSON []byte
+
+		if err := rows.Scan(
+			&evt.ID, &evt.RequestID, &evt.OrgID, &evt.APIKeyID, &evt.AppID, &evt.UserID, &evt.ProviderID, &evt.ModelID,
+			&evt.InputTokens, &evt.OutputTokens, &evt.TotalTokens, &evt.UsageAvailable, &evt.EstimatedCost, &evt.Currency, &evt.LatencyMs,
+			&evt.Status, &evt.ErrorCode, &metadataJSON, &evt.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if len(metadataJSON) > 0 {
+			_ = json.Unmarshal(metadataJSON, &evt.Metadata)
+		}
+		events = append(events, &evt)
+	}
+
+	return events, nil
+}

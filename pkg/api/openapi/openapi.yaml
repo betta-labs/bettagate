@@ -1,0 +1,169 @@
+openapi: 3.0.3
+info:
+  title: BettaGate Enterprise AI Gateway API
+  description: >
+    Unified, reliable, OpenAI-compatible enterprise AI Gateway for model access,
+    AES-256-GCM credential encryption, same-model failover, and request observability.
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+    description: Data Plane Gateway (OpenAI Compatible)
+  - url: http://localhost:8081
+    description: Control Plane Admin API & Health
+paths:
+  /v1/chat/completions:
+    post:
+      summary: Create chat completion (Stream or Non-Stream)
+      description: OpenAI-compatible chat completions proxy endpoint with PII anonymization, same-model failover, and token accounting.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - model
+                - messages
+              properties:
+                model:
+                  type: string
+                  example: gpt-4o
+                messages:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - role
+                      - content
+                    properties:
+                      role:
+                        type: string
+                        example: user
+                      content:
+                        type: string
+                        example: Hello, AI Gateway!
+                temperature:
+                  type: number
+                  example: 0.7
+                max_tokens:
+                  type: integer
+                  example: 1024
+                stream:
+                  type: boolean
+                  example: false
+      responses:
+        '200':
+          description: Successful completion response or SSE stream
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  object:
+                    type: string
+                    example: chat.completion
+                  created:
+                    type: integer
+                  model:
+                    type: string
+                  choices:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          description: Invalid or missing API key
+        '429':
+          description: Rate limit or budget quota exceeded
+        '502':
+          description: No healthy upstream provider available
+
+  /v1/models:
+    get:
+      summary: List accessible models
+      responses:
+        '200':
+          description: List of available model aliases
+
+  /healthz:
+    get:
+      summary: System health check endpoint
+      responses:
+        '200':
+          description: Service status ok
+
+  /metrics:
+    get:
+      summary: Prometheus metrics endpoint
+      responses:
+        '200':
+          description: Prometheus Text Format 0.0.4 metrics
+
+  /api/v1/providers:
+    get:
+      summary: List registered upstream providers
+      security:
+        - AdminAuth: []
+      responses:
+        '200':
+          description: List of providers
+    post:
+      summary: Register new upstream provider with encrypted credentials
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+                - type
+                - base_url
+                - api_key
+              properties:
+                organization_id:
+                  type: string
+                name:
+                  type: string
+                type:
+                  type: string
+                  enum: [openai, anthropic, gemini, openai-compatible]
+                base_url:
+                  type: string
+                api_key:
+                  type: string
+
+  /api/v1/api-keys:
+    get:
+      summary: List client API keys
+    post:
+      summary: Issue new client API key (Displays Raw Secret Once)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                key_prefix:
+                  type: string
+
+  /api/v1/routing/rules:
+    get:
+      summary: List same-model routing rules
+    post:
+      summary: Create or update routing rule
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: APIKey

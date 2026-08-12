@@ -1,0 +1,203 @@
+'use client';
+
+import './globals.css';
+import Link from 'next/link';
+import React, { useEffect, useState } from 'react';
+import {
+  LayoutDashboard,
+  Server,
+  KeyRound,
+  GitFork,
+  Boxes,
+  BarChart3,
+  ShieldCheck,
+  ShieldAlert,
+  Bell,
+  ExternalLink,
+  LogOut,
+  User,
+} from 'lucide-react';
+import { api, User as UserType } from '../lib/api';
+
+const navItems = [
+  { name: 'Overview', href: '/', icon: LayoutDashboard },
+  { name: 'Providers', href: '/providers', icon: Server },
+  { name: 'API Keys', href: '/api-keys', icon: KeyRound },
+  { name: 'Routing Rules', href: '/routing', icon: GitFork },
+  { name: 'Models', href: '/models', icon: Boxes },
+  { name: 'Guardrails', href: '/guardrails', icon: ShieldAlert },
+  { name: 'Webhooks', href: '/webhooks', icon: Bell },
+  { name: 'Usage & Logs', href: '/usage', icon: BarChart3 },
+];
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const [currentUser, setCurrentUser] = useState<UserType | null>(null);
+
+  useEffect(() => {
+    api
+      .getMe()
+      .then((u) => setCurrentUser(u))
+      .catch(() => setCurrentUser(null));
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await api.logout();
+    } catch {}
+    window.location.href = '/login';
+  };
+
+  return (
+    <html lang="en">
+      <body>
+        <div style={{ display: 'flex', minHeight: '100vh' }}>
+          {/* Sidebar */}
+          <aside
+            style={{
+              width: '260px',
+              backgroundColor: 'var(--bg-sidebar)',
+              borderRight: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              padding: '1.5rem 1rem',
+              position: 'fixed',
+              top: 0,
+              bottom: 0,
+              left: 0,
+              zIndex: 50,
+            }}
+          >
+            {/* Logo */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0 0.5rem 1.5rem 0.5rem', borderBottom: '1px solid var(--border)' }}>
+              <div
+                style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '10px',
+                  background: 'linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 4px 12px rgba(59, 130, 246, 0.4)',
+                }}
+              >
+                <ShieldCheck style={{ width: '22px', height: '22px', color: '#fff' }} />
+              </div>
+              <div>
+                <h1 style={{ fontSize: '1.1rem', fontWeight: 700, letterSpacing: '-0.02em', background: 'linear-gradient(135deg, #ffffff 0%, #9ca3af 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
+                  BettaGate
+                </h1>
+                <p style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '-2px' }}>v0.1 Enterprise AI Core</p>
+              </div>
+            </div>
+
+            {/* Nav Menu */}
+            <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '1.5rem', flex: 1 }}>
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.75rem',
+                      padding: '0.65rem 0.85rem',
+                      borderRadius: '8px',
+                      color: 'var(--text-muted)',
+                      textDecoration: 'none',
+                      fontSize: '0.875rem',
+                      fontWeight: 500,
+                      transition: 'all 0.15s ease',
+                    }}
+                    className="nav-link"
+                  >
+                    <Icon style={{ width: '18px', height: '18px' }} />
+                    {item.name}
+                  </Link>
+                );
+              })}
+            </nav>
+
+            {/* SSO User Profile Card */}
+            {currentUser ? (
+              <div
+                className="glass"
+                style={{
+                  padding: '0.75rem',
+                  borderRadius: '8px',
+                  fontSize: '0.75rem',
+                  color: 'var(--text-muted)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '0.75rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflow: 'hidden' }}>
+                  <div style={{ padding: '0.35rem', borderRadius: '50%', background: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' }}>
+                    <User style={{ width: '14px', height: '14px' }} />
+                  </div>
+                  <div style={{ overflow: 'hidden' }}>
+                    <p style={{ fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{currentUser.name || currentUser.email}</p>
+                    <span style={{ fontSize: '0.65rem', color: '#34d399', textTransform: 'uppercase' }}>{currentUser.role}</span>
+                  </div>
+                </div>
+                <button
+                  onClick={handleLogout}
+                  style={{ background: 'none', border: 'none', color: '#fb7185', cursor: 'pointer', padding: '0.2rem' }}
+                  title="Logout Session"
+                >
+                  <LogOut style={{ width: '15px', height: '15px' }} />
+                </button>
+              </div>
+            ) : (
+              <div style={{ marginBottom: '0.75rem' }}>
+                <Link
+                  href="/login"
+                  className="btn btn-secondary"
+                  style={{ width: '100%', padding: '0.45rem', fontSize: '0.75rem', justifyContent: 'center' }}
+                >
+                  Sign in with SSO
+                </Link>
+              </div>
+            )}
+
+            {/* Footer status */}
+            <div
+              className="glass"
+              style={{
+                padding: '0.85rem',
+                borderRadius: '8px',
+                fontSize: '0.75rem',
+                color: 'var(--text-muted)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10b981', boxShadow: '0 0 8px #10b981' }} />
+                <span>Gateway Healthy</span>
+              </div>
+              <a
+                href="http://localhost:8081/healthz"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: 'var(--text-dim)', display: 'flex', alignItems: 'center' }}
+              >
+                <ExternalLink style={{ width: '14px', height: '14px' }} />
+              </a>
+            </div>
+          </aside>
+
+          {/* Main Content Area */}
+          <main style={{ marginLeft: '260px', flex: 1, padding: '2rem 2.5rem' }}>
+            {children}
+          </main>
+        </div>
+      </body>
+    </html>
+  );
+}

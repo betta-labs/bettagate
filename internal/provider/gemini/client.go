@@ -1,0 +1,359 @@
+package gemini
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/betta-labs/bettagate/internal/gateway/normalize"
+	"github.com/betta-labs/bettagate/internal/provider"
+)
+
+const defaultBaseURL = "https://generativelanguage.googleapis.com"
+
+type Client struct {
+	id         string
+	name       string
+	apiKey     string
+	baseURL    string
+	httpClient *http.Client
+}
+
+func NewClient(id, name, baseURL, apiKey string, httpClient *http.Client) *Client {
+	if baseURL == "" {
+		baseURL = defaultBaseURL
+	}
+	if httpClient == nil {
+		httpClient = provider.GetSharedHTTPClient()
+	}
+	return &Client{
+		id:         id,
+		name:       name,
+		apiKey:     apiKey,
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		httpClient: httpClient,
+	}
+}
+
+func (c *Client) ID() string                  { return c.id }
+func (c *Client) Name() string                { return c.name }
+func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeGemini }
+
+// --- Gemini request/response types ---
+
+type geminiPart struct {
+	Text string `json:"text"`
+}
+
+type geminiContent struct {
+	Role  string       `json:"role"`
+	Parts []geminiPart `json:"parts"`
+}
+
+type geminiRequest struct {
+	Contents         []geminiContent  `json:"contents"`
+	GenerationConfig *generationConfig `json:"generationConfig,omitempty"`
+}
+
+type generationConfig struct {
+	Temperature  *float64 `json:"temperature,omitempty"`
+	MaxOutTokens *int     `json:"maxOutputTokens,omitempty"`
+}
+
+type geminiCandidate struct {
+	Content      geminiContent `json:"content"`
+	FinishReason string        `json:"finishReason"`
+}
+
+type geminiUsage struct {
+	PromptTokenCount     int `json:"promptTokenCount"`
+	CandidatesTokenCount int `json:"candidatesTokenCount"`
+	TotalTokenCount      int `json:"totalTokenCount"`
+}
+
+type geminiResponse struct {
+	Candidates    []geminiCandidate `json:"candidates"`
+	UsageMetadata geminiUsage       `json:"usageMetadata"`
+	Error         *geminiError      `json:"error,omitempty"`
+}
+
+type geminiError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Status  string `json:"status"`
+}
+
+// transformRequest converts a provider.ChatRequest to the Gemini generateContent format.
+// Note: Gemini uses "user"/"model" roles (not "assistant").
+func transformRequest(req *provider.ChatRequest) geminiRequest {
+	var contents []geminiContent
+	for _, m := range req.Messages {
+		role := m.Role
+		if role == "assistant" {
+			role = "model"
+		}
+		if role == "system" {
+			// Gemini v1 doesn't have a top-level system instruction in basic API;
+			// prepend as a user message with "System:" prefix.
+			contents = append(contents, geminiContent{
+				Role:  "user",
+				Parts: []geminiPart{{Text: "System: " + m.Content}},
+			})
+			continue
+		}
+		contents = append(contents, geminiContent{
+			Role:  role,
+			Parts: []geminiPart{{Text: m.Content}},
+		})
+	}
+
+	genCfg := &generationConfig{
+		Temperature:  req.Temperature,
+		MaxOutTokens: req.MaxTokens,
+	}
+
+	return geminiRequest{
+		Contents:         contents,
+		GenerationConfig: genCfg,
+	}
+}
+
+func (c *Client) upstreamModel(req *provider.ChatRequest) string {
+	if req.UpstreamModel != "" {
+		return req.UpstreamModel
+	}
+	return req.Model
+}
+
+func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {
+	model := c.upstreamModel(req)
+	url := fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", c.baseURL, model, c.apiKey)
+
+	gemReq := transformRequest(req)
+	payload, err := json.Marshal(gemReq)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: marshal request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("gemini: build request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: http call failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var gemResp geminiResponse
+	if err := json.NewDecoder(resp.Body).Decode(&gemResp); err != nil {
+		return nil, fmt.Errorf("gemini: decode response: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK || gemResp.Error != nil {
+		msg := "gemini upstream error"
+		if gemResp.Error != nil {
+			msg = gemResp.Error.Message
+		}
+		return nil, normalize.NewGatewayError(resp.StatusCode, "api_error", "upstream_error", msg, nil)
+	}
+
+	text := ""
+	if len(gemResp.Candidates) > 0 && len(gemResp.Candidates[0].Content.Parts) > 0 {
+		text = gemResp.Candidates[0].Content.Parts[0].Text
+	}
+
+	return &provider.ChatResponse{
+		ID:    fmt.Sprintf("chatcmpl-%s", model),
+		Model: model,
+		Choices: []provider.Choice{
+			{
+				Index:        0,
+				Message:      provider.ChatMessage{Role: "assistant", Content: text},
+				FinishReason: strings.ToLower(gemResp.Candidates[0].FinishReason),
+			},
+		},
+		Usage: provider.Usage{
+			PromptTokens:     gemResp.UsageMetadata.PromptTokenCount,
+			CompletionTokens: gemResp.UsageMetadata.CandidatesTokenCount,
+			TotalTokens:      gemResp.UsageMetadata.TotalTokenCount,
+		},
+	}, nil
+}
+
+// ChatStream implements streaming via Gemini's streamGenerateContent SSE endpoint.
+func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-chan provider.StreamEvent, error) {
+	model := c.upstreamModel(req)
+	url := fmt.Sprintf("%s/v1beta/models/%s:streamGenerateContent?key=%s&alt=sse",
+		c.baseURL, model, c.apiKey)
+
+	gemReq := transformRequest(req)
+	payload, err := json.Marshal(gemReq)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: marshal stream request: %w", err)
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return nil, fmt.Errorf("gemini: build stream request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: stream request failed: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, normalize.NewGatewayError(resp.StatusCode, "api_error", "upstream_error",
+			fmt.Sprintf("gemini stream returned status %d", resp.StatusCode), nil)
+	}
+
+	ch := make(chan provider.StreamEvent, 64)
+
+	go func() {
+		defer close(ch)
+		defer resp.Body.Close()
+
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data:") {
+				continue
+			}
+
+			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+			if data == "" || data == "[DONE]" {
+				continue
+			}
+
+			var chunk geminiResponse
+			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+				continue
+			}
+
+			// Extract text content from candidate
+			text := ""
+			if len(chunk.Candidates) > 0 && len(chunk.Candidates[0].Content.Parts) > 0 {
+				text = chunk.Candidates[0].Content.Parts[0].Text
+			}
+
+			ev := provider.StreamEvent{Content: text}
+
+			// Attach usage if present in the chunk
+			if chunk.UsageMetadata.TotalTokenCount > 0 {
+				ev.Usage = &provider.Usage{
+					PromptTokens:     chunk.UsageMetadata.PromptTokenCount,
+					CompletionTokens: chunk.UsageMetadata.CandidatesTokenCount,
+					TotalTokens:      chunk.UsageMetadata.TotalTokenCount,
+				}
+			}
+
+			select {
+			case ch <- ev:
+			case <-ctx.Done():
+				return
+			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			gwErr := normalize.NewGatewayError(http.StatusBadGateway, "api_error", "stream_read_error",
+				"error reading gemini stream", err)
+			select {
+			case ch <- provider.StreamEvent{Err: gwErr}:
+			default:
+			}
+		}
+	}()
+
+	return ch, nil
+}
+
+// Compile-time interface check
+var _ provider.Provider = (*Client)(nil)
+
+type geminiEmbedRequest struct {
+	Content struct {
+		Parts []struct {
+			Text string `json:"text"`
+		} `json:"parts"`
+	} `json:"content"`
+}
+
+type geminiEmbedResponse struct {
+	Embedding struct {
+		Values []float64 `json:"values"`
+	} `json:"embedding"`
+}
+
+func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
+	model := req.UpstreamModel
+	if model == "" {
+		model = req.Model
+	}
+	if model == "" {
+		model = "text-embedding-004"
+	}
+
+	url := fmt.Sprintf("%s/v1beta/models/%s:embedContent?key=%s", c.baseURL, model, c.apiKey)
+
+	dataItems := make([]provider.EmbeddingData, 0, len(req.Input))
+	totalTokens := 0
+
+	for idx, text := range req.Input {
+		var body geminiEmbedRequest
+		body.Content.Parts = []struct {
+			Text string `json:"text"`
+		}{{Text: text}}
+
+		bodyBytes, _ := json.Marshal(body)
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+		if err != nil {
+			return nil, fmt.Errorf("gemini: failed to create embed request: %w", err)
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+
+		resp, err := c.httpClient.Do(httpReq)
+		if err != nil {
+			return nil, fmt.Errorf("gemini: embed request failed: %w", err)
+		}
+
+		respBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			return nil, normalize.NewGatewayError(resp.StatusCode, "api_error", "gemini_embed_failed", string(respBytes), nil)
+		}
+
+		var gemResp geminiEmbedResponse
+		if err := json.Unmarshal(respBytes, &gemResp); err != nil {
+			return nil, fmt.Errorf("gemini: failed to unmarshal embed response: %w", err)
+		}
+
+		dataItems = append(dataItems, provider.EmbeddingData{
+			Object:    "embedding",
+			Embedding: gemResp.Embedding.Values,
+			Index:     idx,
+		})
+		totalTokens += len(text) / 4
+	}
+
+	return &provider.EmbeddingResponse{
+		Object: "list",
+		Data:   dataItems,
+		Model:  model,
+		Usage: provider.Usage{
+			PromptTokens: totalTokens,
+			TotalTokens:  totalTokens,
+		},
+	}, nil
+}

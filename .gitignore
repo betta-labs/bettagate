@@ -1,0 +1,50 @@
+# Binaries & Build Output
+bin/
+dist/
+bettagate
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Next.js & Node Frontend
+web/node_modules/
+web/.next/
+web/out/
+web/build/
+web/.vercel/
+web/next-env.d.ts
+
+# Go Dependencies & Workspaces
+vendor/
+go.work
+go.work.sum
+
+# Environment Variables & Secrets
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# IDE & OS Metadata
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Logs & Temp Files
+*.log
+logs/
+tmp/
+scratch/

@@ -1,0 +1,306 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { api, RoutingRule, Provider, RouteTarget } from '../../lib/api';
+import { Plus, GitFork, Trash2, ArrowDown, Layers, ShieldCheck, X } from 'lucide-react';
+
+export default function RoutingRulesPage() {
+  const [rules, setRules] = useState<RoutingRule[]>([]);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showModal, setShowModal] = useState(false);
+
+  // Form State
+  const [matchModel, setMatchModel] = useState('gpt-4o');
+  const [strategy, setStrategy] = useState<'explicit' | 'failover'>('failover');
+  const [targets, setTargets] = useState<RouteTarget[]>([
+    { provider_id: '', model_id: 'gpt-4o-2024-08-06', priority: 1, weight: 100 },
+  ]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [rRes, pRes] = await Promise.all([api.getRoutingRules(), api.getProviders()]);
+      setRules(rRes);
+      setProviders(pRes);
+      if (pRes.length > 0 && !targets[0].provider_id) {
+        setTargets([{ provider_id: pRes[0].id, model_id: 'gpt-4o-2024-08-06', priority: 1, weight: 100 }]);
+      }
+    } catch (err: any) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const addTargetRow = () => {
+    const nextPriority = targets.length + 1;
+    const defaultProv = providers[0]?.id || '';
+    setTargets([...targets, { provider_id: defaultProv, model_id: 'gpt-4o-2024-08-06', priority: nextPriority, weight: 100 }]);
+  };
+
+  const removeTargetRow = (index: number) => {
+    if (targets.length <= 1) return;
+    setTargets(targets.filter((_, i) => i !== index));
+  };
+
+  const updateTargetField = (index: number, field: keyof RouteTarget, val: any) => {
+    const newTargets = [...targets];
+    newTargets[index] = { ...newTargets[index], [field]: val };
+    setTargets(newTargets);
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!matchModel || targets.some((t) => !t.provider_id || !t.model_id)) {
+      setError('Please fill in all required fields for match model and target providers');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await api.createRoutingRule({
+        match_model: matchModel,
+        strategy,
+        targets,
+      });
+      setShowModal(false);
+      loadData();
+    } catch (err: any) {
+      setError(err.message || 'Failed to create rule');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (id: string, model: string) => {
+    if (!confirm(`Delete routing rule for model "${model}"?`)) return;
+    try {
+      await api.deleteRoutingRule(id);
+      loadData();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const getProviderName = (id: string) => {
+    const found = providers.find((p) => p.id === id);
+    return found ? `${found.name} (${found.type})` : id;
+  };
+
+  return (
+    <div>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+        <div>
+          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Same-Model Routing Rules</h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+            Configure priority & Smooth Weighted Round-Robin (Nginx WRR) for logical model aliases
+          </p>
+        </div>
+        <button onClick={() => setShowModal(true)} className="btn btn-primary">
+          <Plus style={{ width: '16px', height: '16px' }} />
+          Create Routing Rule
+        </button>
+      </div>
+
+      {/* Rules Cards List */}
+      {loading ? (
+        <p style={{ color: 'var(--text-dim)', textAlign: 'center', padding: '3rem 0' }}>Loading rules...</p>
+      ) : rules.length === 0 ? (
+        <div className="glass" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+          <GitFork style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--text-dim)' }} />
+          <p style={{ fontSize: '0.95rem', fontWeight: 500 }}>No routing rules configured.</p>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.25rem' }}>
+            Click "Create Routing Rule" to link a logical model to upstream provider targets.
+          </p>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {rules.map((rule) => (
+            <div key={rule.id} className="glass-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <div style={{ padding: '0.5rem', borderRadius: '8px', background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa' }}>
+                    <GitFork style={{ width: '18px', height: '18px' }} />
+                  </div>
+                  <div>
+                    <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>
+                      <code style={{ color: '#60a5fa' }}>{rule.match_model}</code>
+                    </h3>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>Strategy: {rule.strategy}</span>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <span className={`badge badge-${rule.status}`}>{rule.status}</span>
+                  <button
+                    onClick={() => handleDelete(rule.id, rule.match_model)}
+                    className="btn btn-danger"
+                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}
+                  >
+                    <Trash2 style={{ width: '14px', height: '14px' }} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Target Stack */}
+              <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: '8px', padding: '0.75rem 1rem', border: '1px solid var(--border)' }}>
+                <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem', fontWeight: 500 }}>
+                  Target Resolution Order (Strict Same-Model Failover Order):
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {rule.targets.map((t, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0.5rem 0.75rem',
+                        borderRadius: '6px',
+                        background: 'rgba(255, 255, 255, 0.03)',
+                        fontSize: '0.85rem',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#fbbf24', background: 'rgba(245, 158, 11, 0.15)', padding: '0.15rem 0.5rem', borderRadius: '4px' }}>
+                          P{t.priority}
+                        </span>
+                        <span style={{ fontWeight: 600 }}>{getProviderName(t.provider_id)}</span>
+                        <span style={{ color: 'var(--text-dim)', fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                          &rarr; {t.model_id}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                        <span>Weight: {t.weight || 100}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Modal */}
+      {showModal && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
+          <div style={{ backgroundColor: 'var(--bg-modal)', border: '1px solid var(--border)', borderRadius: '12px', width: '560px', padding: '1.75rem', maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+              <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Create Same-Model Routing Rule</h3>
+              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+                <X style={{ width: '18px', height: '18px' }} />
+              </button>
+            </div>
+
+            {error && (
+              <div style={{ padding: '0.65rem 0.85rem', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', borderRadius: '6px', color: '#fb7185', fontSize: '0.8rem', marginBottom: '1rem' }}>
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleCreate}>
+              <div className="form-group">
+                <label className="form-label">Match Model Alias *</label>
+                <input
+                  className="form-input"
+                  placeholder="e.g. gpt-4o"
+                  value={matchModel}
+                  onChange={(e) => setMatchModel(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Routing Strategy *</label>
+                <select className="form-select" value={strategy} onChange={(e: any) => setStrategy(e.target.value)}>
+                  <option value="failover">Failover (Priority + Smooth WRR Weight)</option>
+                  <option value="explicit">Explicit Single Target</option>
+                </select>
+              </div>
+
+              {/* Target List Editor */}
+              <div style={{ marginTop: '1.25rem', marginBottom: '1.25rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                  <label className="form-label">Upstream Targets (Priority Order)</label>
+                  <button type="button" onClick={addTargetRow} className="btn btn-secondary" style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}>
+                    + Add Target
+                  </button>
+                </div>
+
+                {targets.map((t, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.6rem', alignItems: 'center' }}>
+                    <select
+                      className="form-select"
+                      style={{ flex: 2 }}
+                      value={t.provider_id}
+                      onChange={(e) => updateTargetField(idx, 'provider_id', e.target.value)}
+                      required
+                    >
+                      <option value="">Select Provider...</option>
+                      {providers.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.type})
+                        </option>
+                      ))}
+                    </select>
+
+                    <input
+                      className="form-input"
+                      style={{ flex: 2 }}
+                      placeholder="Upstream Model ID"
+                      value={t.model_id}
+                      onChange={(e) => updateTargetField(idx, 'model_id', e.target.value)}
+                      required
+                    />
+
+                    <input
+                      type="number"
+                      className="form-input"
+                      style={{ width: '60px' }}
+                      title="Priority (1 = highest)"
+                      value={t.priority}
+                      onChange={(e) => updateTargetField(idx, 'priority', parseInt(e.target.value) || 1)}
+                    />
+
+                    <input
+                      type="number"
+                      className="form-input"
+                      style={{ width: '70px' }}
+                      title="Weight (e.g. 100)"
+                      value={t.weight || 100}
+                      onChange={(e) => updateTargetField(idx, 'weight', parseInt(e.target.value) || 100)}
+                    />
+
+                    {targets.length > 1 && (
+                      <button type="button" onClick={() => removeTargetRow(idx)} style={{ background: 'none', border: 'none', color: '#fb7185', cursor: 'pointer' }}>
+                        <X style={{ width: '16px', height: '16px' }} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
+                <button type="button" onClick={() => setShowModal(false)} className="btn btn-secondary">
+                  Cancel
+                </button>
+                <button type="submit" disabled={submitting} className="btn btn-primary">
+                  {submitting ? 'Saving...' : 'Save Routing Rule'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

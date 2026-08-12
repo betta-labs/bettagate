@@ -1,0 +1,427 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	chiMiddleware "github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/betta-labs/bettagate/internal/config"
+	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
+	gwHandler "github.com/betta-labs/bettagate/internal/gateway/handler"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
+	"github.com/betta-labs/bettagate/internal/gateway/pipeline"
+	"github.com/betta-labs/bettagate/internal/observability"
+	"github.com/betta-labs/bettagate/internal/observability/logger"
+	"github.com/betta-labs/bettagate/internal/provider"
+	_ "github.com/betta-labs/bettagate/internal/provider/register" // wire all provider constructors
+	repoPostgres "github.com/betta-labs/bettagate/internal/repository/postgres"
+	"github.com/betta-labs/bettagate/internal/routing"
+	serverHandler "github.com/betta-labs/bettagate/internal/server/handler"
+	"github.com/betta-labs/bettagate/internal/webhook"
+)
+
+// App is the top-level application composition root. It owns all long-lived
+// resources and coordinates graceful startup and shutdown.
+type App struct {
+	cfg          *config.Config
+	log          *logger.Logger
+	metrics      *observability.Metrics
+	dataServer   *http.Server
+	adminServer  *http.Server
+	dbPool       *pgxpool.Pool
+	usageChan    chan *domainUsage.UsageEvent
+	healthProber *routing.HealthProber
+}
+
+func New(cfg *config.Config) (*App, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("app: config cannot be nil")
+	}
+
+	// --- Logging ---
+	log, err := logger.New(logger.Config{
+		Level:           cfg.Log.Level,
+		Development:     cfg.Log.Development,
+		EnableRedaction: cfg.Log.EnableRedaction,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: failed to initialize logger: %w", err)
+	}
+	logger.SetGlobal(log)
+
+	metrics := observability.DefaultMetrics()
+	usageChan := make(chan *domainUsage.UsageEvent, 2048)
+
+	// --- Database ---
+	var dbPool *pgxpool.Pool
+	if cfg.Database.URL != "" {
+		poolCfg, parseErr := pgxpool.ParseConfig(cfg.Database.URL)
+		if parseErr == nil {
+			poolCfg.MaxConns = int32(cfg.Database.MaxOpenConns)
+			poolCfg.MinConns = int32(cfg.Database.MaxIdleConns)
+			pool, connErr := pgxpool.NewWithConfig(context.Background(), poolCfg)
+			if connErr == nil {
+				dbPool = pool
+				log.Info("postgres database pool connected")
+			} else {
+				log.Warn("postgres database connection failed, running without DB", logger.Err(connErr))
+			}
+		}
+	}
+
+	// --- Repositories ---
+	var apikeyRepo *repoPostgres.APIKeyRepository
+	var providerRepo *repoPostgres.ProviderRepository
+	var routingRepo *repoPostgres.RoutingRepository
+	var usageRepo *repoPostgres.UsageRepository
+	var modelRepo *repoPostgres.ModelRepository
+	var userRepo *repoPostgres.UserRepository
+	var guardrailRepo *repoPostgres.GuardrailRepository
+	var webhookRepo *repoPostgres.WebhookRepository
+
+	webhookDispatcher := webhook.NewAsyncDispatcher()
+
+	if dbPool != nil {
+		runAutoMigrations(context.Background(), dbPool, log)
+		apikeyRepo = repoPostgres.NewAPIKeyRepository(dbPool)
+		providerRepo = repoPostgres.NewProviderRepository(dbPool, cfg.Security.MasterSecret)
+		routingRepo = repoPostgres.NewRoutingRepository(dbPool)
+		usageRepo = repoPostgres.NewUsageRepository(dbPool)
+		modelRepo = repoPostgres.NewModelRepository(dbPool)
+		userRepo = repoPostgres.NewUserRepository(dbPool)
+		guardrailRepo = repoPostgres.NewGuardrailRepository(dbPool)
+		webhookRepo = repoPostgres.NewWebhookRepository(dbPool)
+
+		eps, _ := webhookRepo.ListAll(context.Background())
+		for _, ep := range eps {
+			webhookDispatcher.RegisterEndpoint(ep)
+		}
+	}
+
+	// --- Circuit Breakers & Health Prober ---
+	circuitBreakers := routing.NewCircuitBreakerRegistry(routing.DefaultFailureThreshold, routing.DefaultCooldownDuration)
+	healthProber := routing.NewHealthProber(routing.DefaultProbeInterval, routing.DefaultProbeTimeout, circuitBreakers, nil)
+
+	if providerRepo != nil {
+		providers, pErr := providerRepo.ListAll(context.Background())
+		if pErr == nil {
+			for _, p := range providers {
+				healthProber.RegisterProvider(p.ID, p.BaseURL)
+			}
+		}
+	}
+
+	// --- Provider Factory & Lazy-Load Registry ---
+	providerFactory := provider.NewDefaultFactory(nil)
+	providerRegistry := map[string]provider.Provider{}
+	var providerMu sync.RWMutex
+
+	providerLookup := func(providerID string) (provider.Provider, error) {
+		providerMu.RLock()
+		p, ok := providerRegistry[providerID]
+		providerMu.RUnlock()
+		if ok {
+			return p, nil
+		}
+		if providerRepo == nil {
+			return nil, fmt.Errorf("provider lookup: no database available for provider %q", providerID)
+		}
+		pDomain, dbErr := providerRepo.GetByID(context.Background(), providerID)
+		if dbErr != nil {
+			return nil, fmt.Errorf("provider lookup: %w", dbErr)
+		}
+		apiKey, keyErr := providerRepo.GetDecryptedAPIKey(context.Background(), providerID)
+		if keyErr != nil {
+			return nil, fmt.Errorf("provider lookup credential: %w", keyErr)
+		}
+		inst, factErr := providerFactory.CreateProvider(
+			pDomain.ID, pDomain.Name,
+			provider.ProviderType(pDomain.Type),
+			pDomain.BaseURL, apiKey,
+		)
+		if factErr != nil {
+			return nil, fmt.Errorf("provider factory: %w", factErr)
+		}
+		providerMu.Lock()
+		providerRegistry[providerID] = inst
+		providerMu.Unlock()
+		return inst, nil
+	}
+
+	// --- Routing Resolver (seeded from DB at startup) ---
+	resolver := routing.NewMemoryResolver()
+	if routingRepo != nil {
+		resolvedMap, loadErr := routingRepo.LoadResolvedRulesForOrg(context.Background(), "*")
+		if loadErr != nil {
+			log.Warn("could not load routing rules from DB at startup", logger.Err(loadErr))
+		} else {
+			for _, route := range resolvedMap {
+				resolver.RegisterResolvedRoute(route)
+			}
+			log.Info("routing rules loaded from database", logger.Int("count", len(resolvedMap)))
+		}
+	}
+
+	// --- Data Pipeline ---
+	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, metrics, usageChan, circuitBreakers)
+
+	// --- Auth Middleware ---
+	var authMiddleware func(http.Handler) http.Handler
+	if apikeyRepo != nil {
+		authMiddleware = gwMiddleware.AuthMiddleware(apikeyRepo.GetByHash)
+	} else {
+		log.Warn("running WITHOUT auth middleware — no database configured (dev mode only)")
+		authMiddleware = func(next http.Handler) http.Handler { return next }
+	}
+
+	// --- Rate Limit & Quota Middleware ---
+	var rateLimiter gwMiddleware.RateLimiter = gwMiddleware.NewMemoryRateLimiter(600)
+	if redisAddr := os.Getenv("BG_REDIS_ADDR"); redisAddr != "" {
+		log.Info("using Redis distributed rate limiting and circuit store", logger.String("redis_addr", redisAddr))
+		rateLimiter = routing.NewRedisDistributedStore(redisAddr, 600)
+	}
+
+	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(orgID string) (*float64, *float64, float64, error) {
+		if usageRepo == nil {
+			return nil, nil, 0, nil
+		}
+		now := time.Now()
+		startOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		endOfMonth := startOfMonth.AddDate(0, 1, 0).Add(-time.Nanosecond)
+
+		summary, err := usageRepo.GetSummary(context.Background(), orgID, startOfMonth, endOfMonth)
+		if err != nil || summary == nil {
+			return nil, nil, 0, err
+		}
+		return nil, nil, summary.TotalCost, nil
+	})
+
+	// --- Data Plane Router (:8080) ---
+	dataRouter := chi.NewRouter()
+	dataRouter.Use(chiMiddleware.RequestID)
+	dataRouter.Use(gwMiddleware.RequestIDMiddleware)
+	dataRouter.Use(gwMiddleware.TimeoutMiddleware(120 * time.Second))
+	dataRouter.Use(authMiddleware)
+	dataRouter.Use(gwMiddleware.RateLimitMiddleware(rateLimiter))
+	dataRouter.Use(quotaMiddleware)
+
+	chatHandler := &gwHandler.PipelineChatHandler{
+		Pipeline: dataPipeline,
+		Log:      log,
+	}
+	dataRouter.Get("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"service":"BettaGate Enterprise AI Gateway Data Plane","status":"ok","version":"0.1.0"}`))
+	})
+	dataRouter.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","version":"0.1.0"}`))
+	})
+	dataRouter.Post("/v1/chat/completions", chatHandler.ChatCompletions)
+	dataRouter.Post("/v1/embeddings", chatHandler.Embeddings)
+	dataRouter.Get("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
+	})
+
+	// --- Admin Control Plane Router (:8081) ---
+	adminRouter := chi.NewRouter()
+	adminRouter.Use(chiMiddleware.RequestID)
+	adminRouter.Use(chiMiddleware.Recoverer)
+
+	// Simple CORS for local admin dashboard
+	adminRouter.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			origin := r.Header.Get("Origin")
+			if origin != "" {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+			} else {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			}
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-ID, Cookie")
+			if r.Method == "OPTIONS" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+
+	adminRouter.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","version":"0.1.0"}`))
+	})
+	adminRouter.Get("/metrics", metrics.HTTPHandler())
+
+	ssoH := serverHandler.NewSSOHandler(userRepo, cfg.Security.MasterSecret)
+
+	adminRouter.Route("/api/v1", func(r chi.Router) {
+		r.Get("/auth/providers", ssoH.ListProviders)
+		r.Get("/auth/login/{provider}", ssoH.Login)
+		r.Get("/auth/callback/{provider}", ssoH.Callback)
+		r.Get("/auth/me", ssoH.Me)
+		r.Post("/auth/logout", ssoH.Logout)
+
+		if dbPool != nil {
+			providerH := serverHandler.NewProviderHandler(providerRepo)
+			apikeyH := serverHandler.NewAPIKeyHandler(apikeyRepo)
+			routingH := serverHandler.NewRoutingHandler(routingRepo, resolver)
+			usageH := serverHandler.NewUsageHandler(usageRepo)
+			modelH := serverHandler.NewModelHandler(modelRepo)
+
+			guardrailH := serverHandler.NewGuardrailHandler(guardrailRepo, dataPipeline.GuardEngine())
+
+			r.Post("/providers", providerH.Create)
+			r.Get("/providers", providerH.List)
+			r.Put("/providers/{id}", providerH.Update)
+			r.Delete("/providers/{id}", providerH.Delete)
+
+			r.Post("/api-keys", apikeyH.Create)
+			r.Get("/api-keys", apikeyH.List)
+			r.Delete("/api-keys", apikeyH.Revoke)
+			r.Post("/api-keys/revoke", apikeyH.Revoke)
+
+			r.Post("/routing/rules", routingH.Create)
+			r.Get("/routing/rules", routingH.List)
+			r.Get("/routing/rules/{id}", routingH.GetByID)
+			r.Delete("/routing/rules/{id}", routingH.Delete)
+
+			r.Post("/models", modelH.Create)
+			r.Get("/models", modelH.List)
+			r.Delete("/models/{id}", modelH.Delete)
+
+			webhookH := serverHandler.NewWebhookHandler(webhookRepo, webhookDispatcher)
+
+			r.Post("/guardrails", guardrailH.Create)
+			r.Get("/guardrails", guardrailH.List)
+			r.Delete("/guardrails/{id}", guardrailH.Delete)
+
+			r.Post("/webhooks", webhookH.Create)
+			r.Get("/webhooks", webhookH.List)
+			r.Delete("/webhooks/{id}", webhookH.Delete)
+			r.Post("/webhooks/test", webhookH.Test)
+
+			r.Get("/usage/summary", usageH.GetSummary)
+			r.Get("/usage/requests", usageH.GetEvents)
+		}
+	})
+
+	dataAddr := cfg.Server.GatewayAddr
+	if dataAddr == "" {
+		dataAddr = ":8080"
+	}
+	adminAddr := cfg.Server.AdminAddr
+	if adminAddr == "" {
+		adminAddr = ":8081"
+	}
+
+	return &App{
+		cfg:          cfg,
+		log:          log,
+		metrics:      metrics,
+		usageChan:    usageChan,
+		dbPool:       dbPool,
+		healthProber: healthProber,
+		dataServer: &http.Server{
+			Addr:         dataAddr,
+			Handler:      dataRouter,
+			ReadTimeout:  15 * time.Second,
+			WriteTimeout: 300 * time.Second,
+			IdleTimeout:  120 * time.Second,
+		},
+		adminServer: &http.Server{
+			Addr:         adminAddr,
+			Handler:      adminRouter,
+			ReadTimeout:  15 * time.Second,
+			WriteTimeout: 30 * time.Second,
+			IdleTimeout:  120 * time.Second,
+		},
+	}, nil
+}
+
+// Run starts both servers and blocks until a termination signal.
+func (a *App) Run() error {
+	a.log.Info("bettagate enterprise AI gateway started",
+		logger.String("gateway_addr", a.cfg.Server.GatewayAddr),
+		logger.String("admin_addr", a.cfg.Server.AdminAddr),
+		logger.String("env", a.cfg.App.Env),
+		logger.String("version", a.cfg.App.Version),
+	)
+
+	// Start background health prober
+	if a.healthProber != nil {
+		a.healthProber.Start(context.Background())
+	}
+
+	errChan := make(chan error, 2)
+	go func() {
+		if err := a.dataServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			errChan <- fmt.Errorf("data server: %w", err)
+		}
+	}()
+	go func() {
+		if err := a.adminServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			errChan <- fmt.Errorf("admin server: %w", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-errChan:
+		return err
+	case sig := <-quit:
+		a.log.Info("shutting down gracefully", logger.String("signal", sig.String()))
+		if a.healthProber != nil {
+			a.healthProber.Stop()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.ShutdownTimeout)
+		defer cancel()
+		_ = a.dataServer.Shutdown(ctx)
+		_ = a.adminServer.Shutdown(ctx)
+		close(a.usageChan)
+		if a.dbPool != nil {
+			a.dbPool.Close()
+		}
+		return nil
+	}
+}
+
+func runAutoMigrations(ctx context.Context, pool *pgxpool.Pool, log *logger.Logger) {
+	migrationFiles := []string{
+		"migrations/000001_init.up.sql",
+		"migrations/000002_sso_users.up.sql",
+		"migrations/000003_guardrails.up.sql",
+		"migrations/000004_webhooks.up.sql",
+	}
+
+	for _, file := range migrationFiles {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			content, err = os.ReadFile("/app/" + file)
+			if err != nil {
+				continue
+			}
+		}
+
+		sqlStr := strings.ReplaceAll(string(content), "-- +goose Up", "")
+		if _, err := pool.Exec(ctx, sqlStr); err != nil {
+			log.Warn("auto migration statement result", logger.String("file", file), logger.Err(err))
+		} else {
+			log.Info("auto migration applied successfully", logger.String("file", file))
+		}
+	}
+}

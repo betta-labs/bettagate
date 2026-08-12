@@ -1,0 +1,530 @@
+package pipeline
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/betta-labs/bettagate/internal/domain/usage"
+	"github.com/betta-labs/bettagate/internal/gateway/guardrail"
+	"github.com/betta-labs/bettagate/internal/gateway/normalize"
+	"github.com/betta-labs/bettagate/internal/observability"
+	"github.com/betta-labs/bettagate/internal/provider"
+	"github.com/betta-labs/bettagate/internal/routing"
+	"github.com/betta-labs/bettagate/pkg/pii"
+)
+
+type ProviderLookupFunc func(providerID string) (provider.Provider, error)
+
+type DataPipeline struct {
+	piiEngine      pii.Engine
+	guardEngine    guardrail.Engine
+	resolver       routing.Resolver
+	providerLookup ProviderLookupFunc
+	metrics        *observability.Metrics
+	usageChan      chan *usage.UsageEvent
+	breakers       *routing.CircuitBreakerRegistry
+}
+
+func NewDataPipeline(
+	piiEngine pii.Engine,
+	resolver routing.Resolver,
+	providerLookup ProviderLookupFunc,
+	metrics *observability.Metrics,
+	usageChan chan *usage.UsageEvent,
+	breakers *routing.CircuitBreakerRegistry,
+) *DataPipeline {
+	if piiEngine == nil {
+		piiEngine = pii.NewNativeEngine()
+	}
+	if metrics == nil {
+		metrics = observability.DefaultMetrics()
+	}
+	if breakers == nil {
+		breakers = routing.NewCircuitBreakerRegistry(routing.DefaultFailureThreshold, routing.DefaultCooldownDuration)
+	}
+	return &DataPipeline{
+		piiEngine:      piiEngine,
+		guardEngine:    guardrail.NewEngine(),
+		resolver:       resolver,
+		providerLookup: providerLookup,
+		metrics:        metrics,
+		usageChan:      usageChan,
+		breakers:       breakers,
+	}
+}
+
+func (p *DataPipeline) GuardEngine() guardrail.Engine {
+	return p.guardEngine
+}
+
+func (p *DataPipeline) Breakers() *routing.CircuitBreakerRegistry {
+	return p.breakers
+}
+
+type PipelineContext struct {
+	OrgID     string
+	AppID     *string
+	APIKeyID  *string
+	RequestID string
+}
+
+// resolveRoute performs route resolution (Step 3) shared between stream and non-stream paths.
+func (p *DataPipeline) resolveRoute(ctx context.Context, pCtx *PipelineContext, model string) (*routing.ResolvedRoute, error) {
+	if p.resolver == nil {
+		return nil, normalize.ErrModelNotFound
+	}
+	route, err := p.resolver.Resolve(ctx, pCtx.OrgID, model)
+	if err != nil {
+		p.metrics.RecordRequest("unknown", model, "404", "model_not_found")
+		return nil, err
+	}
+	if len(route.Targets) == 0 {
+		p.metrics.RecordRequest("unknown", model, "502", "no_healthy_upstream")
+		return nil, normalize.ErrNoHealthyUpstream
+	}
+	return route, nil
+}
+
+// lookupProvider performs provider lookup (Step 4) shared between stream and non-stream paths.
+func (p *DataPipeline) lookupProvider(providerID string, model string) (provider.Provider, error) {
+	if p.providerLookup == nil {
+		return nil, fmt.Errorf("pipeline: no provider lookup configured")
+	}
+	prov, err := p.providerLookup(providerID)
+	if err != nil || prov == nil {
+		p.metrics.RecordRequest(providerID, model, "502", "provider_not_found")
+		return nil, normalize.ErrNoHealthyUpstream
+	}
+	return prov, nil
+}
+
+// ExecuteChat runs the 7-step non-streaming pipeline with exponential retries and same-model failover.
+func (p *DataPipeline) ExecuteChat(
+	ctx context.Context,
+	pCtx *PipelineContext,
+	req *provider.ChatRequest,
+) (*provider.ChatResponse, error) {
+	start := time.Now()
+
+	// Step 1: Validation
+	if pCtx == nil || pCtx.OrgID == "" {
+		return nil, normalize.ErrInvalidAPIKey
+	}
+	if req == nil || req.Model == "" {
+		return nil, normalize.ErrMissingModel
+	}
+
+	p.metrics.IncActiveRequests("gateway", req.Model)
+	defer p.metrics.DecActiveRequests("gateway", req.Model)
+
+	// Step 2: Guardrail & PII Validation
+	piiSessions := make([]*pii.Session, len(req.Messages))
+	anonymizedMsgs := make([]provider.ChatMessage, len(req.Messages))
+	for i, msg := range req.Messages {
+		if p.guardEngine != nil {
+			evalRes, err := p.guardEngine.Evaluate(ctx, msg.Content)
+			if err == nil && evalRes != nil {
+				if evalRes.Action == "block" {
+					return nil, normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "guardrail_blocked", evalRes.ViolationReason, nil)
+				}
+				if evalRes.Action == "sanitize" && evalRes.SanitizedText != "" {
+					msg.Content = evalRes.SanitizedText
+				}
+			}
+		}
+
+		anonText, session, err := p.piiEngine.Anonymize(msg.Content)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline: pii anonymization failed: %w", err)
+		}
+		anonymizedMsgs[i] = provider.ChatMessage{Role: msg.Role, Content: anonText}
+		piiSessions[i] = session
+	}
+
+	baseReq := *req
+	baseReq.Messages = anonymizedMsgs
+
+	// Step 3: Route Resolution
+	route, err := p.resolveRoute(ctx, pCtx, req.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	// Trace span
+	ctx, _ = observability.StartSpan(ctx, "provider_chat_execution")
+
+	var lastErr error
+
+	// Step 4 & 5: Failover loop across ordered targets (Model Capability Is Sacred — same model only)
+	for targetIdx, target := range route.Targets {
+		// Check circuit breaker
+		if !p.breakers.Get(target.ProviderID).IsAvailable() {
+			continue
+		}
+
+		prov, err := p.lookupProvider(target.ProviderID, req.Model)
+		if err != nil {
+			p.breakers.Get(target.ProviderID).RecordFailure(502)
+			lastErr = err
+			continue
+		}
+
+		execReq := baseReq
+		execReq.UpstreamModel = target.UpstreamModel
+
+		// Local retry loop on same target for transient errors
+		maxRetries := routing.DefaultMaxRetries
+		for attempt := 0; attempt <= maxRetries; attempt++ {
+			resp, chatErr := prov.Chat(ctx, &execReq)
+			latencyMs := time.Since(start).Milliseconds()
+
+			if chatErr == nil {
+				// Success! Record circuit success
+				p.breakers.Get(target.ProviderID).RecordSuccess()
+
+				// Step 5b: Metrics
+				p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
+				p.metrics.ObserveLatency(prov.Name(), req.Model, "200", float64(latencyMs))
+				p.metrics.AddTokens(prov.Name(), req.Model, "prompt", uint64(resp.Usage.PromptTokens))
+				p.metrics.AddTokens(prov.Name(), req.Model, "completion", uint64(resp.Usage.CompletionTokens))
+
+				// Step 6: PII Deanonymization
+				for i := range resp.Choices {
+					for _, session := range piiSessions {
+						restored, dErr := p.piiEngine.Deanonymize(resp.Choices[i].Message.Content, session)
+						if dErr == nil {
+							resp.Choices[i].Message.Content = restored
+						}
+					}
+				}
+
+				// Step 7: Async Usage Event
+				p.emitUsageEvent(&usage.UsageEvent{
+					RequestID:      pCtx.RequestID,
+					OrgID:          pCtx.OrgID,
+					APIKeyID:       pCtx.APIKeyID,
+					AppID:          pCtx.AppID,
+					ProviderID:     &target.ProviderID,
+					ModelID:        &target.ModelID,
+					InputTokens:    resp.Usage.PromptTokens,
+					OutputTokens:   resp.Usage.CompletionTokens,
+					TotalTokens:    resp.Usage.TotalTokens,
+					UsageAvailable: true,
+					LatencyMs:      &latencyMs,
+					Status:         "success",
+					Currency:       "USD",
+					CreatedAt:      time.Now(),
+				})
+
+				return resp, nil
+			}
+
+			// Outbound call failed
+			statusCode := routing.ExtractStatusCode(chatErr)
+			p.breakers.Get(target.ProviderID).RecordFailure(statusCode)
+			p.metrics.RecordRequest(prov.Name(), req.Model, fmt.Sprintf("%d", statusCode), "upstream_error")
+			lastErr = chatErr
+
+			// If error is permanent (400, 403, 404, 413), DO NOT retry or failover — return immediately
+			if !routing.IsFailoverable(statusCode) {
+				return nil, chatErr
+			}
+
+			// If transient & retry attempts remaining, sleep backoff and retry same target
+			if routing.IsRetryable(statusCode) && attempt < maxRetries {
+				delay := routing.BackoffDelay(attempt, "")
+				select {
+				case <-time.After(delay):
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				continue
+			}
+
+			// Exhausted retries for this target — break inner attempt loop and failover to next target
+			break
+		}
+
+		_ = targetIdx
+	}
+
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, normalize.ErrNoHealthyUpstream
+}
+
+// ExecuteChatStream runs the pipeline for streaming requests with same-model failover before the first SSE chunk.
+func (p *DataPipeline) ExecuteChatStream(
+	ctx context.Context,
+	pCtx *PipelineContext,
+	req *provider.ChatRequest,
+) (<-chan provider.StreamEvent, error) {
+	start := time.Now()
+
+	// Step 1: Validation
+	if pCtx == nil || pCtx.OrgID == "" {
+		return nil, normalize.ErrInvalidAPIKey
+	}
+	if req == nil || req.Model == "" {
+		return nil, normalize.ErrMissingModel
+	}
+
+	// Step 2: PII Anonymization
+	piiSessions := make([]*pii.Session, len(req.Messages))
+	anonymizedMsgs := make([]provider.ChatMessage, len(req.Messages))
+	for i, msg := range req.Messages {
+		anonText, session, err := p.piiEngine.Anonymize(msg.Content)
+		if err != nil {
+			return nil, fmt.Errorf("pipeline: pii anonymization failed: %w", err)
+		}
+		anonymizedMsgs[i] = provider.ChatMessage{Role: msg.Role, Content: anonText}
+		piiSessions[i] = session
+	}
+
+	baseReq := *req
+	baseReq.Messages = anonymizedMsgs
+	baseReq.Stream = true
+
+	// Step 3: Route Resolution
+	route, err := p.resolveRoute(ctx, pCtx, req.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	var upstreamCh <-chan provider.StreamEvent
+	var activeTarget *routing.RouteTarget
+	var activeProv provider.Provider
+	var lastErr error
+
+	// Try targets until stream connection is successfully established
+	for _, target := range route.Targets {
+		if !p.breakers.Get(target.ProviderID).IsAvailable() {
+			continue
+		}
+
+		prov, err := p.lookupProvider(target.ProviderID, req.Model)
+		if err != nil {
+			p.breakers.Get(target.ProviderID).RecordFailure(502)
+			lastErr = err
+			continue
+		}
+
+		execReq := baseReq
+		execReq.UpstreamModel = target.UpstreamModel
+
+		p.metrics.IncActiveRequests("gateway", req.Model)
+
+		ch, streamErr := prov.ChatStream(ctx, &execReq)
+		if streamErr != nil {
+			p.metrics.DecActiveRequests("gateway", req.Model)
+			statusCode := routing.ExtractStatusCode(streamErr)
+			p.breakers.Get(target.ProviderID).RecordFailure(statusCode)
+			p.metrics.RecordRequest(prov.Name(), req.Model, fmt.Sprintf("%d", statusCode), "upstream_error")
+			lastErr = streamErr
+
+			if !routing.IsFailoverable(statusCode) {
+				return nil, streamErr
+			}
+			continue
+		}
+
+		// Stream opened successfully!
+		p.breakers.Get(target.ProviderID).RecordSuccess()
+		upstreamCh = ch
+		targetCopy := target
+		activeTarget = &targetCopy
+		activeProv = prov
+		break
+	}
+
+	if upstreamCh == nil {
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, normalize.ErrNoHealthyUpstream
+	}
+
+	outCh := make(chan provider.StreamEvent, 128)
+
+	go func() {
+		defer close(outCh)
+		defer p.metrics.DecActiveRequests("gateway", req.Model)
+
+		var finalUsage *provider.Usage
+
+		for ev := range upstreamCh {
+			if ev.Usage != nil {
+				finalUsage = ev.Usage
+			}
+
+			// Step 6: PII deanonymization on streamed content chunks
+			if ev.Content != "" && ev.Err == nil {
+				for _, session := range piiSessions {
+					restored, dErr := p.piiEngine.Deanonymize(ev.Content, session)
+					if dErr == nil {
+						ev.Content = restored
+					}
+				}
+			}
+
+			select {
+			case outCh <- ev:
+			case <-ctx.Done():
+				return
+			}
+		}
+
+		// Stream completed — record metrics and emit usage event asynchronously
+		latencyMs := time.Since(start).Milliseconds()
+		p.metrics.RecordRequest(activeProv.Name(), req.Model, "200", "none")
+		p.metrics.ObserveLatency(activeProv.Name(), req.Model, "200", float64(latencyMs))
+
+		if finalUsage != nil {
+			p.metrics.AddTokens(activeProv.Name(), req.Model, "prompt", uint64(finalUsage.PromptTokens))
+			p.metrics.AddTokens(activeProv.Name(), req.Model, "completion", uint64(finalUsage.CompletionTokens))
+			p.emitUsageEvent(&usage.UsageEvent{
+				RequestID:      pCtx.RequestID,
+				OrgID:          pCtx.OrgID,
+				APIKeyID:       pCtx.APIKeyID,
+				AppID:          pCtx.AppID,
+				ProviderID:     &activeTarget.ProviderID,
+				ModelID:        &activeTarget.ModelID,
+				InputTokens:    finalUsage.PromptTokens,
+				OutputTokens:   finalUsage.CompletionTokens,
+				TotalTokens:    finalUsage.TotalTokens,
+				UsageAvailable: true,
+				LatencyMs:      &latencyMs,
+				Status:         "success",
+				Currency:       "USD",
+				CreatedAt:      time.Now(),
+			})
+		} else {
+			p.emitUsageEvent(&usage.UsageEvent{
+				RequestID:      pCtx.RequestID,
+				OrgID:          pCtx.OrgID,
+				APIKeyID:       pCtx.APIKeyID,
+				AppID:          pCtx.AppID,
+				ProviderID:     &activeTarget.ProviderID,
+				ModelID:        &activeTarget.ModelID,
+				UsageAvailable: false,
+				LatencyMs:      &latencyMs,
+				Status:         "success",
+				Currency:       "USD",
+				CreatedAt:      time.Now(),
+			})
+		}
+	}()
+
+	return outCh, nil
+}
+
+func (p *DataPipeline) emitUsageEvent(evt *usage.UsageEvent) {
+	if p.usageChan != nil && evt != nil {
+		select {
+		case p.usageChan <- evt:
+		default:
+			// Non-blocking drop if channel buffer is full
+		}
+	}
+}
+
+// ExecuteEmbeddings runs the 7-step embeddings pipeline with Same-Model Failover.
+func (p *DataPipeline) ExecuteEmbeddings(
+	ctx context.Context,
+	pCtx *PipelineContext,
+	req *provider.EmbeddingRequest,
+) (*provider.EmbeddingResponse, error) {
+	start := time.Now()
+
+	if pCtx == nil || pCtx.OrgID == "" {
+		return nil, normalize.ErrInvalidAPIKey
+	}
+	if req == nil || req.Model == "" || len(req.Input) == 0 {
+		return nil, normalize.ErrMissingModel
+	}
+
+	p.metrics.IncActiveRequests("gateway", req.Model)
+	defer p.metrics.DecActiveRequests("gateway", req.Model)
+
+	route, err := p.resolveRoute(ctx, pCtx, req.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, _ = observability.StartSpan(ctx, "provider_embeddings_execution")
+
+	var lastErr error
+
+	for _, target := range route.Targets {
+		cb := p.breakers.Get(target.ProviderID)
+		if !cb.IsAvailable() {
+			continue
+		}
+
+		prov, err := p.lookupProvider(target.ProviderID, req.Model)
+		if err != nil {
+			cb.RecordFailure(502)
+			lastErr = err
+			continue
+		}
+
+		execReq := *req
+		execReq.UpstreamModel = target.UpstreamModel
+		if execReq.UpstreamModel == "" {
+			execReq.UpstreamModel = target.ModelID
+		}
+
+		maxRetries := routing.DefaultMaxRetries
+		for attempt := 0; attempt <= maxRetries; attempt++ {
+			resp, embErr := prov.Embeddings(ctx, &execReq)
+			latencyMs := time.Since(start).Milliseconds()
+
+			if embErr == nil {
+				cb.RecordSuccess()
+
+				p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
+				p.metrics.ObserveLatency(prov.Name(), req.Model, "200", float64(latencyMs))
+				p.metrics.AddTokens(prov.Name(), req.Model, "prompt", uint64(resp.Usage.PromptTokens))
+
+				latMs := latencyMs
+				p.emitUsageEvent(&usage.UsageEvent{
+					RequestID:      pCtx.RequestID,
+					OrgID:          pCtx.OrgID,
+					APIKeyID:       pCtx.APIKeyID,
+					AppID:          pCtx.AppID,
+					ProviderID:     &target.ProviderID,
+					ModelID:        &target.ModelID,
+					InputTokens:    resp.Usage.PromptTokens,
+					OutputTokens:   0,
+					TotalTokens:    resp.Usage.PromptTokens,
+					UsageAvailable: true,
+					LatencyMs:      &latMs,
+					Status:         "success",
+					Currency:       "USD",
+					CreatedAt:      time.Now(),
+				})
+
+				resp.Model = req.Model
+				return resp, nil
+			}
+
+			lastErr = embErr
+			statusCode := routing.ExtractStatusCode(embErr)
+			cb.RecordFailure(statusCode)
+
+			if !routing.IsRetryable(statusCode) || attempt == maxRetries {
+				break
+			}
+			time.Sleep(routing.BackoffDelay(attempt, ""))
+		}
+	}
+
+	if lastErr != nil {
+		return nil, lastErr
+	}
+
+	return nil, normalize.NewGatewayError(http.StatusBadGateway, "api_error", "no_healthy_provider", "no healthy upstream provider targets available for model "+req.Model, nil)
+}

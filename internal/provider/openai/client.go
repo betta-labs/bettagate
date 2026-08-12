@@ -1,0 +1,207 @@
+package openai
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/betta-labs/bettagate/internal/provider"
+)
+
+type Client struct {
+	id          string
+	name        string
+	baseURL     string
+	apiKey      string
+	httpClient  *http.Client
+	transformer provider.Transformer
+}
+
+func NewClient(id, name, baseURL, apiKey string, httpClient *http.Client) *Client {
+	if baseURL == "" {
+		baseURL = "https://api.openai.com/v1"
+	}
+	baseURL = strings.TrimSuffix(baseURL, "/")
+
+	if httpClient == nil {
+		httpClient = provider.GetSharedHTTPClient()
+	}
+
+	return &Client{
+		id:          id,
+		name:        name,
+		baseURL:     baseURL,
+		apiKey:      apiKey,
+		httpClient:  httpClient,
+		transformer: NewTransformer(),
+	}
+}
+
+func (c *Client) ID() string {
+	return c.id
+}
+
+func (c *Client) Name() string {
+	return c.name
+}
+
+func (c *Client) Type() provider.ProviderType {
+	return provider.ProviderTypeOpenAI
+}
+
+func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {
+	bodyBytes, err := c.transformer.TransformRequest(req)
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to build request payload: %w", err)
+	}
+
+	url := c.baseURL + "/chat/completions"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to create http request: %w", err)
+	}
+
+	c.transformer.SetupHeaders(httpReq, c.apiKey)
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("openai: outbound request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to read response body: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		return nil, c.transformer.NormalizeError(resp.StatusCode, respBody)
+	}
+
+	return c.transformer.TransformResponse(respBody, resp.StatusCode)
+}
+
+func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-chan provider.StreamEvent, error) {
+	req.Stream = true
+	bodyBytes, err := c.transformer.TransformRequest(req)
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to build stream request payload: %w", err)
+	}
+
+	url := c.baseURL + "/chat/completions"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to create stream http request: %w", err)
+	}
+
+	c.transformer.SetupHeaders(httpReq, c.apiKey)
+	httpReq.Header.Set("Accept", "text/event-stream")
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("openai: outbound stream request failed: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		defer resp.Body.Close()
+		respBody, _ := io.ReadAll(resp.Body)
+		return nil, c.transformer.NormalizeError(resp.StatusCode, respBody)
+	}
+
+	eventChan := make(chan provider.StreamEvent, 100)
+
+	go func() {
+		defer resp.Body.Close()
+		defer close(eventChan)
+
+		reader := bufio.NewReader(resp.Body)
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				if err != io.EOF {
+					gwErr := c.transformer.NormalizeError(http.StatusInternalServerError, []byte(err.Error()))
+					eventChan <- provider.StreamEvent{Err: gwErr}
+				}
+				return
+			}
+
+			line = bytes.TrimSpace(line)
+			if len(line) == 0 {
+				continue
+			}
+
+			event, err := c.transformer.TransformStreamChunk(line)
+			if err != nil {
+				gwErr := c.transformer.NormalizeError(http.StatusInternalServerError, []byte(err.Error()))
+				eventChan <- provider.StreamEvent{Err: gwErr}
+				return
+			}
+
+			if event != nil {
+				eventChan <- *event
+			}
+		}
+	}()
+
+	return eventChan, nil
+}
+
+func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
+	model := req.UpstreamModel
+	if model == "" {
+		model = req.Model
+	}
+	payload := map[string]any{
+		"model": model,
+		"input": req.Input,
+	}
+	if req.EncodingFormat != "" {
+		payload["encoding_format"] = req.EncodingFormat
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to marshal embedding payload: %w", err)
+	}
+
+	url := c.baseURL + "/embeddings"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to create embedding http request: %w", err)
+	}
+
+	c.transformer.SetupHeaders(httpReq, c.apiKey)
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("openai: outbound embedding request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("openai: failed to read embedding response: %w", err)
+	}
+
+	if resp.StatusCode >= 400 {
+		return nil, c.transformer.NormalizeError(resp.StatusCode, respBody)
+	}
+
+	var embResp provider.EmbeddingResponse
+	if err := json.Unmarshal(respBody, &embResp); err != nil {
+		return nil, fmt.Errorf("openai: failed to unmarshal embedding response: %w", err)
+	}
+	return &embResp, nil
+}

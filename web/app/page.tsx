@@ -1,0 +1,214 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { api, Provider, UsageSummary, UsageEvent } from '../lib/api';
+import { Activity, Server, KeyRound, DollarSign, ArrowUpRight, Zap, RefreshCw } from 'lucide-react';
+
+export default function OverviewPage() {
+  const [summary, setSummary] = useState<UsageSummary | null>(null);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [recentEvents, setRecentEvents] = useState<UsageEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [sumRes, provRes, logsRes] = await Promise.all([
+        api.getUsageSummary().catch(() => null),
+        api.getProviders().catch(() => []),
+        api.getRequestLogs(10).catch(() => []),
+      ]);
+      setSummary(sumRes);
+      setProviders(provRes);
+      setRecentEvents(logsRes);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+    const timer = setInterval(loadData, 10000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const totalRequests = summary?.total_requests || 0;
+  const totalTokens = summary?.total_tokens || 0;
+  const totalCost = summary?.total_cost || 0;
+  const activeProvidersCount = providers.filter((p) => p.status === 'active').length;
+
+  return (
+    <div>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+        <div>
+          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Dashboard Overview</h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+            Real-time infrastructure health, token consumption, and routing telemetry
+          </p>
+        </div>
+        <button onClick={loadData} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <RefreshCw style={{ width: '14px', height: '14px', animation: loading ? 'spin 1s linear infinite' : 'none' }} />
+          Refresh
+        </button>
+      </div>
+
+      {/* Metric Cards Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.25rem', marginBottom: '2rem' }}>
+        <div className="glass-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Total Requests</p>
+              <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
+                {totalRequests.toLocaleString()}
+              </h2>
+            </div>
+            <div style={{ padding: '0.6rem', borderRadius: '10px', background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa' }}>
+              <Activity style={{ width: '20px', height: '20px' }} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '1rem', fontSize: '0.75rem', color: '#34d399' }}>
+            <Zap style={{ width: '12px', height: '12px' }} />
+            <span>Zero-copy passthrough active</span>
+          </div>
+        </div>
+
+        <div className="glass-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Active Providers</p>
+              <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
+                {activeProvidersCount} <span style={{ fontSize: '1rem', color: 'var(--text-dim)', fontWeight: 400 }}>/ {providers.length}</span>
+              </h2>
+            </div>
+            <div style={{ padding: '0.6rem', borderRadius: '10px', background: 'rgba(16, 185, 129, 0.15)', color: '#34d399' }}>
+              <Server style={{ width: '20px', height: '20px' }} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            <span>Same-model failover protection</span>
+          </div>
+        </div>
+
+        <div className="glass-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Token Consumption</p>
+              <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
+                {(totalTokens / 1000).toFixed(1)}k
+              </h2>
+            </div>
+            <div style={{ padding: '0.6rem', borderRadius: '10px', background: 'rgba(139, 92, 246, 0.15)', color: '#c084fc' }}>
+              <KeyRound style={{ width: '20px', height: '20px' }} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '1rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+            <span>Prompt: {(summary?.total_prompt_tokens || 0).toLocaleString()}</span>
+          </div>
+        </div>
+
+        <div className="glass-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Est. Cost (USD)</p>
+              <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
+                ${totalCost.toFixed(4)}
+              </h2>
+            </div>
+            <div style={{ padding: '0.6rem', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24' }}>
+              <DollarSign style={{ width: '20px', height: '20px' }} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: '1rem', fontSize: '0.75rem', color: '#fbbf24' }}>
+            <span>Calculated from token pricing</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Middle Section: Providers Health Board & Recent Request Stream */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+        {/* Provider Status Board */}
+        <div className="glass-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Upstream Providers Status</h3>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>3-State Circuit Breaker Enabled</span>
+          </div>
+          {providers.length === 0 ? (
+            <p style={{ color: 'var(--text-dim)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem 0' }}>
+              No provider nodes registered yet.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              {providers.map((p) => (
+                <div
+                  key={p.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '0.75rem 1rem',
+                    borderRadius: '8px',
+                    background: 'rgba(0, 0, 0, 0.25)',
+                    border: '1px solid var(--border)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <span className={`badge badge-${p.type}`}>{p.type}</span>
+                    <div>
+                      <h4 style={{ fontSize: '0.9rem', fontWeight: 600 }}>{p.name}</h4>
+                      <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontFamily: 'monospace' }}>{p.base_url}</p>
+                    </div>
+                  </div>
+                  <span className={`badge badge-${p.status}`}>{p.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Live Request Log Stream */}
+        <div className="glass-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Recent Audit Telemetry</h3>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Latest 10 Events</span>
+          </div>
+          {recentEvents.length === 0 ? (
+            <p style={{ color: 'var(--text-dim)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem 0' }}>
+              No request events recorded yet. Send a request to <code>:8080/v1/chat/completions</code>.
+            </p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+              {recentEvents.map((evt) => (
+                <div
+                  key={evt.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '0.65rem 0.85rem',
+                    borderRadius: '6px',
+                    background: 'rgba(0, 0, 0, 0.2)',
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <span className={`badge ${evt.status === 'success' ? 'badge-active' : 'badge-unhealthy'}`}>
+                      {evt.status}
+                    </span>
+                    <span style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>{evt.request_id?.slice(0, 12)}...</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', color: 'var(--text-muted)' }}>
+                    <span>{evt.total_tokens} tokens</span>
+                    {evt.latency_ms && <span>{evt.latency_ms}ms</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

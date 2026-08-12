@@ -1,0 +1,188 @@
+const API_BASE = process.env.NEXT_PUBLIC_ADMIN_API || '/api/v1';
+
+export interface User {
+  sub: string;
+  email: string;
+  name: string;
+  role: string;
+}
+
+export interface Provider {
+  id: string;
+  organization_id: string;
+  name: string;
+  type: 'openai' | 'anthropic' | 'gemini' | 'openai-compatible';
+  base_url: string;
+  status: 'active' | 'disabled' | 'unhealthy';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface APIKey {
+  id: string;
+  organization_id: string;
+  application_id?: string;
+  name: string;
+  key_prefix: string;
+  masked_key: string;
+  status: 'active' | 'revoked' | 'disabled';
+  last_used_at?: string;
+  expires_at?: string;
+  created_at: string;
+  raw_key?: string;
+}
+
+export interface RouteTarget {
+  provider_id: string;
+  model_id: string;
+  priority: number;
+  weight?: number;
+}
+
+export interface RoutingRule {
+  id: string;
+  organization_id: string;
+  name?: string;
+  match_model: string;
+  strategy: 'explicit' | 'failover';
+  targets: RouteTarget[];
+  status: 'active' | 'disabled';
+  created_at: string;
+}
+
+export interface ModelEntity {
+  id: string;
+  organization_id: string;
+  provider_id: string;
+  provider_model_id: string;
+  display_name: string;
+  context_window?: number;
+  capabilities: string[];
+  input_price?: number;
+  output_price?: number;
+  currency: string;
+  status: 'active' | 'disabled';
+  created_at: string;
+}
+
+export interface UsageSummary {
+  organization_id: string;
+  total_requests: number;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  total_cost: number;
+}
+
+export interface UsageEvent {
+  id: string;
+  request_id: string;
+  organization_id: string;
+  provider_id?: string;
+  model_id?: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  latency_ms?: number;
+  status: string;
+  error_code?: string;
+  created_at: string;
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const url = `${API_BASE}${endpoint}`;
+  const res = await fetch(url, {
+    ...options,
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+  if (!res.ok) {
+    let msg = `API error ${res.status}`;
+    try {
+      const errJson = await res.json();
+      if (errJson?.error?.message) {
+        msg = errJson.error.message;
+      }
+    } catch {}
+    throw new Error(msg);
+  }
+
+  return res.json();
+}
+
+export interface GuardrailRule {
+  id: string;
+  organization_id: string;
+  name: string;
+  category: 'prompt_injection' | 'jailbreak' | 'pii' | 'keyword_blacklist';
+  action: 'block' | 'log' | 'sanitize';
+  patterns: string[];
+  status: 'active' | 'disabled';
+  created_at: string;
+}
+
+export interface WebhookEndpoint {
+  id: string;
+  organization_id: string;
+  name: string;
+  url: string;
+  secret?: string;
+  events: string[];
+  status: 'active' | 'disabled';
+  created_at: string;
+}
+
+const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
+
+export const api = {
+  // Auth & SSO
+  getMe: () => request<{ user: User }>('/auth/me').then(r => r.user),
+  logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
+  getSSOProviders: () => request<{ data: Array<{ id: string; name: string }> }>('/auth/providers').then(r => r.data || []),
+
+  // Providers
+  getProviders: () => request<{ data: Provider[] }>('/providers').then(r => r.data || []),
+  createProvider: (p: { organization_id?: string; name: string; type: string; base_url: string; api_key: string }) =>
+    request<Provider>('/providers', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...p }) }),
+  deleteProvider: (id: string) => request<{ status: string }>(`/providers/${id}`, { method: 'DELETE' }),
+
+  // API Keys
+  getAPIKeys: () => request<{ data: APIKey[] }>('/api-keys').then(r => r.data || []),
+  createAPIKey: (k: { organization_id?: string; name: string; key_prefix?: string }) =>
+    request<APIKey & { raw_key?: string }>('/api-keys', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...k }) }),
+  revokeAPIKey: (id: string) => request<{ message: string }>(`/api-keys?id=${id}`, { method: 'DELETE' }),
+
+  // Routing Rules
+  getRoutingRules: () => request<{ data: RoutingRule[] }>('/routing/rules').then(r => r.data || []),
+  createRoutingRule: (r: { organization_id?: string; match_model: string; strategy: string; targets: RouteTarget[] }) =>
+    request<RoutingRule>('/routing/rules', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...r }) }),
+  deleteRoutingRule: (id: string) => request<{ status: string }>(`/routing/rules/${id}`, { method: 'DELETE' }),
+
+  // Models
+  getModels: () => request<{ data: ModelEntity[] }>('/models').then(r => r.data || []),
+  createModel: (m: { provider_id: string; provider_model_id: string; display_name: string; context_window?: number; input_price?: number; output_price?: number }) =>
+    request<ModelEntity>('/models', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, capabilities: ['chat'], ...m }) }),
+  deleteModel: (id: string) => request<{ status: string }>(`/models/${id}`, { method: 'DELETE' }),
+
+  // Guardrails
+  getGuardrails: () => request<{ data: GuardrailRule[] }>('/guardrails').then(r => r.data || []),
+  createGuardrail: (g: { name: string; category: string; action: string; patterns: string[] }) =>
+    request<GuardrailRule>('/guardrails', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...g }) }),
+  deleteGuardrail: (id: string) => request<{ status: string }>(`/guardrails/${id}`, { method: 'DELETE' }),
+
+  // Webhooks
+  getWebhooks: () => request<{ data: WebhookEndpoint[] }>('/webhooks').then(r => r.data || []),
+  createWebhook: (w: { name: string; url: string; secret?: string; events?: string[] }) =>
+    request<WebhookEndpoint>('/webhooks', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, events: ['*'], ...w }) }),
+  deleteWebhook: (id: string) => request<{ status: string }>(`/webhooks/${id}`, { method: 'DELETE' }),
+  testWebhook: (w: { url: string; secret?: string }) =>
+    request<{ status: string; url: string }>('/webhooks/test', { method: 'POST', body: JSON.stringify(w) }),
+
+  // Usage & Logs
+  getUsageSummary: () => request<UsageSummary>('/usage/summary?organization_id=*'),
+  getRequestLogs: (limit = 50) => request<{ data: UsageEvent[] }>(`/usage/requests?limit=${limit}`).then(r => r.data || []),
+};

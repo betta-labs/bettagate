@@ -1,0 +1,56 @@
+name: bettagate
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: bettagate-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bettagate
+      POSTGRES_PASSWORD: bettagate
+      POSTGRES_DB: bettagate
+    ports:
+      - "5432:5432"
+    volumes:
+      - bettagate_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bettagate -d bettagate"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bettagate-gateway
+    restart: unless-stopped
+    ports:
+      - "8080:8080" # Data plane
+      - "8081:8081" # Admin control plane & metrics
+    environment:
+      BG_DATABASE_URL: postgres://bettagate:bettagate@postgres:5432/bettagate?sslmode=disable
+      BG_SECURITY_MASTER_SECRET: e0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5
+      BG_LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: bettagate-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      ADMIN_API_SERVER: http://gateway:8081
+      NEXT_PUBLIC_ADMIN_API: /api/v1
+    depends_on:
+      - gateway
+
+volumes:
+  bettagate_pgdata:
+    driver: local
