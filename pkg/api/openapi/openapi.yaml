@@ -236,6 +236,59 @@ paths:
     delete:
       summary: Delete organization
 
+  /api/v1/organizations/{id}/members:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+    get:
+      summary: List organization members (platform admin or org admin only)
+    post:
+      summary: Add a member to the organization by email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                role:
+                  type: string
+                  enum: [member, admin]
+
+  /api/v1/organizations/{id}/members/{userID}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: userID
+        required: true
+        schema:
+          type: string
+    put:
+      summary: Update a member's org-scoped role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  type: string
+                  enum: [member, admin]
+    delete:
+      summary: Remove a member from the organization
+
   /api/v1/applications:
     get:
       summary: List applications (optional ?organization_id= filter)

@@ -139,6 +139,90 @@ func (r *UserRepository) AddOrgMembership(ctx context.Context, userID, orgID, ro
 	return nil
 }
 
+// ListOrgMembers returns all members of an organization (user + org role).
+func (r *UserRepository) ListOrgMembers(ctx context.Context, orgID string) ([]*domainUser.OrgMember, error) {
+	if orgID == "" {
+		return nil, errors.New("user: organization_id is required")
+	}
+	query := `
+		SELECT u.id, u.email, COALESCE(u.name, ''), uo.organization_id, uo.role, uo.created_at
+		FROM user_organizations uo
+		JOIN users u ON u.id = uo.user_id
+		WHERE uo.organization_id = $1::uuid
+		ORDER BY u.email
+	`
+	rows, err := r.pool.Query(ctx, query, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("user: list org members failed: %w", err)
+	}
+	defer rows.Close()
+
+	var members []*domainUser.OrgMember
+	for rows.Next() {
+		var m domainUser.OrgMember
+		if err := rows.Scan(&m.UserID, &m.Email, &m.Name, &m.OrgID, &m.Role, &m.JoinedAt); err != nil {
+			return nil, fmt.Errorf("user: scan org member failed: %w", err)
+		}
+		members = append(members, &m)
+	}
+	return members, nil
+}
+
+// UpdateOrgMembershipRole changes the org-scoped role of a membership.
+func (r *UserRepository) UpdateOrgMembershipRole(ctx context.Context, userID, orgID, role string) error {
+	if userID == "" || orgID == "" {
+		return errors.New("user: user_id and organization_id are required")
+	}
+	if role == "" {
+		role = "member"
+	}
+	query := `
+		UPDATE user_organizations SET role = $3
+		WHERE user_id = $1::uuid AND organization_id = $2::uuid
+	`
+	tag, err := r.pool.Exec(ctx, query, userID, orgID, role)
+	if err != nil {
+		return fmt.Errorf("user: update org role failed: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("user: membership not found")
+	}
+	return nil
+}
+
+// RemoveOrgMembership revokes a user's access to an organization.
+func (r *UserRepository) RemoveOrgMembership(ctx context.Context, userID, orgID string) error {
+	if userID == "" || orgID == "" {
+		return errors.New("user: user_id and organization_id are required")
+	}
+	query := `DELETE FROM user_organizations WHERE user_id = $1::uuid AND organization_id = $2::uuid`
+	tag, err := r.pool.Exec(ctx, query, userID, orgID)
+	if err != nil {
+		return fmt.Errorf("user: remove org membership failed: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("user: membership not found")
+	}
+	return nil
+}
+
+// IsOrgAdmin reports whether the user holds the org-scoped admin role.
+func (r *UserRepository) IsOrgAdmin(ctx context.Context, userID, orgID string) (bool, error) {
+	if userID == "" || orgID == "" {
+		return false, errors.New("user: user_id and organization_id are required")
+	}
+	query := `SELECT role FROM user_organizations WHERE user_id = $1::uuid AND organization_id = $2::uuid`
+	var role string
+	err := r.pool.QueryRow(ctx, query, userID, orgID).Scan(&role)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, fmt.Errorf("user: check org admin failed: %w", err)
+	}
+	return role == "admin", nil
+}
+
 func (r *UserRepository) UpsertOAuthIdentity(ctx context.Context, userID, provider, providerUserID, providerEmail string) error {
 	query := `
 		INSERT INTO oauth_identities (user_id, provider, provider_user_id, provider_email)

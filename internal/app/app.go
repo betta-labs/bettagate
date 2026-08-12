@@ -486,6 +486,12 @@ func New(cfg *config.Config) (*App, error) {
 			modelH := serverHandler.NewModelHandler(modelRepo)
 			orgH := serverHandler.NewOrganizationHandler(repoPostgres.NewOrganizationRepository(dbPool))
 			appH := serverHandler.NewApplicationHandler(repoPostgres.NewApplicationRepository(dbPool))
+			memberH := serverHandler.NewMemberHandler(userRepo, func(ctx context.Context, userID, orgID string) (bool, error) {
+				if userRepo == nil {
+					return false, nil
+				}
+				return userRepo.IsOrgAdmin(ctx, userID, orgID)
+			})
 
 			guardrailH := serverHandler.NewGuardrailHandler(guardrailRepo, dataPipeline.GuardEngine())
 			webhookH := serverHandler.NewWebhookHandler(webhookRepo, webhookDispatcher)
@@ -501,6 +507,11 @@ func New(cfg *config.Config) (*App, error) {
 				r.Post("/organizations", orgH.Create)
 				r.Put("/organizations/{id}", orgH.Update)
 				r.Delete("/organizations/{id}", orgH.Delete)
+
+				r.Get("/organizations/{id}/members", memberH.List)
+				r.Post("/organizations/{id}/members", memberH.Add)
+				r.Put("/organizations/{id}/members/{userID}", memberH.UpdateRole)
+				r.Delete("/organizations/{id}/members/{userID}", memberH.Remove)
 
 				r.Get("/applications", appH.List)
 				r.Get("/applications/{id}", appH.GetByID)

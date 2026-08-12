@@ -33,7 +33,8 @@
 | RBAC org 成员级隔离 | ✅ | `user_organizations` 成员表（`migrations/000006_org_members.up.sql`）+ `AdminAuthMiddleware.OrgLookup` 注入成员上下文；非平台管理员（`BG_SSO_DEFAULT_ROLE=user` 时）只能操作所属 org，敏感 handler（provider/apikey/application/budget/routing）写操作与列表均按成员范围过滤，无上下文时 fail-closed 403；成员管理 API 待补 |
 | 语义缓存 | ✅ | `internal/cache`：Embedder + Store（MemoryStore/RedisStore）+ 余弦相似度；管线只缓存确定性（temperature=0/未设）、非流式、无工具、无多模态、无 PII 的请求；`BG_CACHE_*` 环境变量启用（阈值/TTL/嵌入模型）；命中产出 `cache_hit` usage 事件与 Prometheus 指标 |
 | 条件路由 / Canary | ✅ | Target 支持 `conditions`（`X-BettaGate-*` 请求头 → 属性，精确/逗号 OR/大小写不敏感匹配）；策略扩展 `weighted`/`round_robin`/`canary`（迁移 000007）；resolver 按属性过滤目标，canary 权重走 Smooth WRR；Web 控制台可配置 |
-| Bedrock 流式 / 成员管理 API | ❌ | 属于后续工作 |
+| Bedrock 真流式 + SigV4 | ✅ | 实现 AWS Signature V4（经官方 get-vanilla 测试向量验证）+ ConverseStream SSE 解析（text/toolUse/stopReason/usage/错误事件），非流式 Converse 亦改用签名请求；凭证格式 `accessKey:secretKey[:sessionToken]` |
+| 成员管理 API | ✅ | `/api/v1/organizations/{id}/members` 列表/添加（按 email）/改角色/移除；平台管理员或 org 级 admin（`user_organizations.role=admin`）可管理，普通成员 403 |
 
 ---
 

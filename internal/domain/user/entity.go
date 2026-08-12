@@ -21,3 +21,14 @@ type OAuthIdentity struct {
 	ProviderEmail  string    `json:"provider_email"`
 	CreatedAt      time.Time `json:"created_at"`
 }
+
+// OrgMember is a user's membership in an organization with the org-scoped
+// role (member | admin).
+type OrgMember struct {
+	UserID   string    `json:"user_id"`
+	Email    string    `json:"email"`
+	Name     string    `json:"name"`
+	OrgID    string    `json:"organization_id"`
+	Role     string    `json:"role"`
+	JoinedAt time.Time `json:"joined_at"`
+}
