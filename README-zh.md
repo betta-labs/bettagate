@@ -60,7 +60,7 @@
 | 功能模块 | 详细说明 |
 |----------|----------|
 | **OpenAI 协议兼容** | 完整支持 `/v1/chat/completions` (流式 SSE 与非流式)、`/v1/embeddings` (向量) 及 `/v1/models` |
-| **多厂商适配器** | 原生支持 OpenAI（工具调用 + 多模态）、Anthropic Messages API（tool use + 视觉 + 流式工具事件）、Google Gemini（函数调用 + 视觉）、DeepSeek 及 OpenAI-Compatible 上游；并含 Azure OpenAI、AWS Bedrock、Qwen、智谱、Kimi、千帆、百炼、火山引擎 |
+| **多厂商适配器** | 原生支持 OpenAI（工具调用 + 多模态）、Anthropic Messages API（tool use + 视觉 + 流式工具事件）、Google Gemini（函数调用 + 视觉）、DeepSeek 及 OpenAI-Compatible 上游；并含 Azure OpenAI、AWS Bedrock（SigV4 + ConverseStream 流式）、Qwen、智谱、Kimi、千帆、百炼、火山引擎 |
 | **同模型故障转移** | 严格限定在相同模型间跨 Provider 轮询与容灾，**禁止隐式模型能力降级** |
 | **条件路由与 Canary** | Target 级 `conditions` 按 `X-BettaGate-*` 请求头（tier/canary 等）匹配，配合 `weighted`/`round_robin`/`canary` 策略实现灰度流量切分 |
 | **分布式限流与熔断** | Redis 滑动窗口 RPM 限流 + 跨副本共享三态熔断状态（150ms 内存平滑降级），结合健康探测 |

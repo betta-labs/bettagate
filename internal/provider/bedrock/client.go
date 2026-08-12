@@ -1,6 +1,7 @@
 package bedrock
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -15,13 +16,14 @@ import (
 )
 
 type Client struct {
-	id         string
-	name       string
-	region     string
-	baseURL    string
-	accessKey  string
-	secretKey  string
-	httpClient *http.Client
+	id           string
+	name         string
+	region       string
+	baseURL      string
+	accessKey    string
+	secretKey    string
+	sessionToken string
+	httpClient   *http.Client
 }
 
 func NewClient(id, name, region, apiKey string) *Client {
@@ -38,19 +40,24 @@ func NewClient(id, name, region, apiKey string) *Client {
 	parts := strings.Split(apiKey, ":")
 	ak := apiKey
 	sk := ""
-	if len(parts) == 2 {
+	if len(parts) >= 2 {
 		ak = parts[0]
 		sk = parts[1]
 	}
+	sessionToken := ""
+	if len(parts) >= 3 {
+		sessionToken = strings.Join(parts[2:], ":")
+	}
 
 	return &Client{
-		id:         id,
-		name:       name,
-		region:     region,
-		baseURL:    baseURL,
-		accessKey:  ak,
-		secretKey:  sk,
-		httpClient: provider.NewHTTPClient(120 * time.Second),
+		id:           id,
+		name:         name,
+		region:       region,
+		baseURL:      baseURL,
+		accessKey:    ak,
+		secretKey:    sk,
+		sessionToken: sessionToken,
+		httpClient:   provider.NewHTTPClient(120 * time.Second),
 	}
 }
 
@@ -80,7 +87,7 @@ type bedrockConverseResponse struct {
 	StopReason string `json:"stopReason"`
 }
 
-func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {
+func (c *Client) buildConversePayload(req *provider.ChatRequest) ([]byte, error) {
 	modelID := req.UpstreamModel
 	if modelID == "" {
 		modelID = req.Model
@@ -100,10 +107,7 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 		}
 	}
 
-	payload := bedrockConverseRequest{
-		Messages: bedrockMessages,
-	}
-
+	payload := bedrockConverseRequest{Messages: bedrockMessages}
 	if req.Temperature != nil || req.MaxTokens != nil {
 		conf := make(map[string]any)
 		if req.Temperature != nil {
@@ -114,23 +118,44 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 		}
 		payload.Config = conf
 	}
-
-	bodyBytes, err := json.Marshal(payload)
+	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("bedrock: marshal request failed: %w", err)
 	}
+	return payloadBytes, nil
+}
 
-	endpoint := c.endpoint(modelID)
+// authorize signs the request with AWS SigV4 when credentials include a secret
+// key; otherwise falls back to a Bearer token (custom/mock endpoints).
+func (c *Client) authorize(req *http.Request, body []byte) error {
+	if c.secretKey == "" {
+		req.Header.Set("Authorization", "Bearer "+c.accessKey)
+		return nil
+	}
+	return signRequest(req, body, c.region, c.accessKey, c.secretKey, c.sessionToken, time.Now())
+}
+
+func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {
+	modelID := req.UpstreamModel
+	if modelID == "" {
+		modelID = req.Model
+	}
+
+	bodyBytes, err := c.buildConversePayload(req)
+	if err != nil {
+		return nil, err
+	}
+
+	endpoint := c.endpoint(modelID, "converse")
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return nil, fmt.Errorf("bedrock: create request failed: %w", err)
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	if c.secretKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.accessKey)
-	} else {
-		httpReq.Header.Set("Authorization", "Bearer "+c.accessKey)
+	httpReq.Header.Set("Accept", "application/json")
+	if err := c.authorize(httpReq, bodyBytes); err != nil {
+		return nil, err
 	}
 
 	resp, err := c.httpClient.Do(httpReq)
@@ -185,37 +210,212 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 	}, nil
 }
 
-func (c *Client) endpoint(modelID string) string {
+func (c *Client) endpoint(modelID, action string) string {
 	if c.baseURL != "" {
-		return fmt.Sprintf("%s/model/%s/converse", c.baseURL, modelID)
+		return fmt.Sprintf("%s/model/%s/%s", c.baseURL, modelID, action)
 	}
-	return fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s/converse", c.region, modelID)
+	return fmt.Sprintf("https://bedrock-runtime.%s.amazonaws.com/model/%s/%s", c.region, modelID, action)
 }
 
+type bedStreamEvent struct {
+	Type  string `json:"type"`
+	Start *struct {
+		ToolUse *struct {
+			ToolUseID string `json:"toolUseId"`
+			Name      string `json:"name"`
+		} `json:"toolUse"`
+	} `json:"start,omitempty"`
+	Delta *struct {
+		Text    string `json:"text,omitempty"`
+		ToolUse *struct {
+			ToolUseID string `json:"toolUseId"`
+			Input     any    `json:"input,omitempty"`
+		} `json:"toolUse,omitempty"`
+	} `json:"delta,omitempty"`
+	StopReason string `json:"stopReason,omitempty"`
+	Usage      *struct {
+		InputTokens  int `json:"inputTokens"`
+		OutputTokens int `json:"outputTokens"`
+		TotalTokens  int `json:"totalTokens"`
+	} `json:"usage,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// ChatStream implements the Bedrock ConverseStream API: a real SSE stream of
+// text/tool-use deltas, finish reason and final usage metadata.
 func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-chan provider.StreamEvent, error) {
-	// Fallback to non-streaming response wrapped in stream event channel
-	outChan := make(chan provider.StreamEvent, 2)
+	modelID := req.UpstreamModel
+	if modelID == "" {
+		modelID = req.Model
+	}
+
+	bodyBytes, err := c.buildConversePayload(req)
+	if err != nil {
+		return nil, err
+	}
+
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.endpoint(modelID, "converse-stream"), bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("bedrock: create stream request failed: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "application/vnd.amazon.eventstream")
+	if err := c.authorize(httpReq, bodyBytes); err != nil {
+		return nil, err
+	}
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("bedrock: stream request failed: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return nil, normalize.NewGatewayError(
+			resp.StatusCode, "upstream_error", "bedrock_stream_error",
+			fmt.Sprintf("bedrock stream API error (%d): %s", resp.StatusCode, string(b)), nil,
+		)
+	}
+
+	outChan := make(chan provider.StreamEvent, 64)
 	go func() {
 		defer close(outChan)
-		resp, err := c.Chat(ctx, req)
-		if err != nil {
-			if gErr, ok := err.(*normalize.GatewayError); ok {
-				outChan <- provider.StreamEvent{Err: gErr}
-			} else {
-				outChan <- provider.StreamEvent{Err: normalize.NewGatewayError(500, "server_error", "stream_failed", err.Error(), nil)}
+		defer resp.Body.Close()
+
+		var toolID, toolName string
+		var toolInput any
+
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			line = strings.TrimPrefix(line, "data:")
+			line = strings.TrimSpace(line)
+			if line == "" || !strings.HasPrefix(line, "{") {
+				continue
 			}
-			return
+
+			var ev bedStreamEvent
+			if err := json.Unmarshal([]byte(line), &ev); err != nil {
+				continue
+			}
+
+			switch ev.Type {
+			case "contentBlockStart":
+				if ev.Start != nil && ev.Start.ToolUse != nil {
+					toolID = ev.Start.ToolUse.ToolUseID
+					toolName = ev.Start.ToolUse.Name
+					toolInput = nil
+				}
+
+			case "contentBlockDelta":
+				if ev.Delta == nil {
+					continue
+				}
+				if ev.Delta.Text != "" {
+					select {
+					case outChan <- provider.StreamEvent{Content: ev.Delta.Text, Role: "assistant"}:
+					case <-ctx.Done():
+						return
+					}
+				}
+				if ev.Delta.ToolUse != nil {
+					toolID = ev.Delta.ToolUse.ToolUseID
+					toolInput = ev.Delta.ToolUse.Input
+				}
+
+			case "contentBlockStop":
+				if toolID == "" {
+					continue
+				}
+				args := ""
+				if toolInput != nil {
+					if b, mErr := json.Marshal(toolInput); mErr == nil {
+						args = string(b)
+					}
+				}
+				select {
+				case outChan <- provider.StreamEvent{ToolCalls: []provider.ToolCall{{
+					ID:       toolID,
+					Type:     "function",
+					Function: provider.FunctionCall{Name: toolName, Arguments: args},
+				}}}:
+				case <-ctx.Done():
+					return
+				}
+				toolID = ""
+				toolName = ""
+				toolInput = nil
+
+			case "messageStop":
+				if ev.StopReason != "" {
+					select {
+					case outChan <- provider.StreamEvent{FinishReason: mapBedrockStopReason(ev.StopReason)}:
+					case <-ctx.Done():
+						return
+					}
+				}
+
+			case "metadata":
+				if ev.Usage != nil {
+					u := provider.Usage{
+						PromptTokens:     ev.Usage.InputTokens,
+						CompletionTokens: ev.Usage.OutputTokens,
+						TotalTokens:      ev.Usage.TotalTokens,
+					}
+					select {
+					case outChan <- provider.StreamEvent{Usage: &u}:
+					case <-ctx.Done():
+						return
+					}
+				}
+
+			default:
+				if isBedrockStreamError(ev.Type) {
+					msg := ev.Message
+					if msg == "" {
+						msg = ev.Type
+					}
+					select {
+					case outChan <- provider.StreamEvent{Err: normalize.NewGatewayError(
+						http.StatusBadGateway, "api_error", "bedrock_stream_error", msg, nil)}:
+					default:
+					}
+				}
+			}
 		}
-		if len(resp.Choices) > 0 {
-			outChan <- provider.StreamEvent{
-				ID:      resp.ID,
-				Role:    resp.Choices[0].Message.Role,
-				Content: resp.Choices[0].Message.Content,
-				Usage:   &resp.Usage,
+
+		if err := scanner.Err(); err != nil {
+			select {
+			case outChan <- provider.StreamEvent{Err: normalize.NewGatewayError(
+				http.StatusBadGateway, "api_error", "bedrock_stream_read_error", "error reading bedrock stream", err)}:
+			default:
 			}
 		}
 	}()
 	return outChan, nil
+}
+
+func mapBedrockStopReason(reason string) string {
+	switch reason {
+	case "tool_use":
+		return "tool_calls"
+	case "max_tokens":
+		return "length"
+	case "end_turn", "stop_sequence", "":
+		return "stop"
+	default:
+		return reason
+	}
+}
+
+func isBedrockStreamError(eventType string) bool {
+	switch eventType {
+	case "internalServerException", "modelStreamErrorException", "throttlingException",
+		"validationException", "serviceError", "serviceUnavailableException", "modelTimeoutException":
+		return true
+	}
+	return false
 }
 
 func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {

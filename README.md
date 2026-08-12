@@ -60,7 +60,7 @@ Client Request
 | Capability | Detail |
 |------------|--------|
 | **OpenAI Compatibility** | Full `/v1/chat/completions` (streaming SSE + non-streaming), `/v1/embeddings` (RAG vectors), and `/v1/models` support |
-| **Provider Adapters** | Native OpenAI (tool calls + vision), Anthropic Messages API (tool use + vision + streaming tool events), Google Gemini (function calling + vision), DeepSeek, and OpenAI-Compatible upstreams; plus Azure OpenAI, AWS Bedrock, Qwen, Zhipu, Kimi, Qianfan, Bailian, Volcengine |
+| **Provider Adapters** | Native OpenAI (tool calls + vision), Anthropic Messages API (tool use + vision + streaming tool events), Google Gemini (function calling + vision), DeepSeek, and OpenAI-Compatible upstreams; plus Azure OpenAI, AWS Bedrock (SigV4 + ConverseStream SSE), Qwen, Zhipu, Kimi, Qianfan, Bailian, Volcengine |
 | **Same-Model Failover** | Automatic rotation across provider targets for identical models; zero silent model degradation |
 | **Conditional Routing & Canary** | Target-level conditions matched against `X-BettaGate-*` request headers (tier/canary/etc.), plus `weighted` / `round_robin` / `canary` strategies for gradual traffic splits |
 | **Distributed Rate Limiting & Circuit State** | Redis-backed sliding window RPM limiter and shared 3-state circuit state across replicas, with graceful in-memory fallback and health probing |

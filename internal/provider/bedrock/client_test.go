@@ -3,8 +3,10 @@ package bedrock
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/betta-labs/bettagate/internal/provider"
@@ -62,17 +64,35 @@ func TestChat_ConverseContract(t *testing.T) {
 	}
 }
 
-func TestChatStream_FallsBackToSingleEvent(t *testing.T) {
+func TestChatStream_ConverseStreamEvents(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{
-			"output":{"message":{"role":"assistant","content":[{"text":"stream fallback"}]}},
-			"usage":{"inputTokens":1,"outputTokens":1,"totalTokens":2},
-			"stopReason":"end_turn"
-		}`))
+		if r.URL.Path != "/model/amazon.nova-micro-v1:0/converse-stream" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		if r.Header.Get("x-amz-date") == "" {
+			t.Error("missing x-amz-date — request was not SigV4 signed")
+		}
+		if !strings.Contains(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256") {
+			t.Errorf("missing SigV4 authorization header: %q", r.Header.Get("Authorization"))
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		events := []string{
+			`{"type":"messageStart","role":"assistant"}`,
+			`{"type":"contentBlockStart","contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"tool_1","name":"get_weather"}}}`,
+			`{"type":"contentBlockDelta","contentBlockIndex":0,"delta":{"toolUse":{"toolUseId":"tool_1","input":{"city":"Shanghai"}}}}`,
+			`{"type":"contentBlockStop","contentBlockIndex":0}`,
+			`{"type":"messageStop","stopReason":"tool_use"}`,
+			`{"type":"metadata","usage":{"inputTokens":10,"outputTokens":5,"totalTokens":15}}`,
+		}
+		for _, ev := range events {
+			_, _ = fmt.Fprintf(w, "%s\n", ev)
+		}
 	}))
 	defer srv.Close()
 
-	client := NewClient("prov-br", "Bedrock", srv.URL, "ak")
+	client := NewClient("prov-br", "Bedrock", srv.URL, "ak:sk")
 	ch, err := client.ChatStream(context.Background(), &provider.ChatRequest{
 		Model:    "amazon.nova-micro-v1:0",
 		Messages: []provider.ChatMessage{{Role: "user", Content: "hi"}},
@@ -81,17 +101,73 @@ func TestChatStream_FallsBackToSingleEvent(t *testing.T) {
 		t.Fatalf("ChatStream failed: %v", err)
 	}
 
-	events := 0
+	var gotToolCall *provider.ToolCall
+	var gotFinish string
+	var gotUsage *provider.Usage
 	for ev := range ch {
-		events++
-		if ev.Content != "stream fallback" {
-			t.Errorf("unexpected content: %q", ev.Content)
+		if len(ev.ToolCalls) > 0 {
+			tc := ev.ToolCalls[0]
+			gotToolCall = &tc
 		}
-		if ev.Usage == nil || ev.Usage.TotalTokens != 2 {
-			t.Errorf("usage missing: %+v", ev.Usage)
+		if ev.FinishReason != "" {
+			gotFinish = ev.FinishReason
+		}
+		if ev.Usage != nil {
+			gotUsage = ev.Usage
+		}
+		if ev.Err != nil {
+			t.Fatalf("unexpected stream error: %v", ev.Err)
 		}
 	}
-	if events != 1 {
-		t.Errorf("expected 1 fallback event, got %d", events)
+
+	if gotToolCall == nil || gotToolCall.ID != "tool_1" || gotToolCall.Function.Name != "get_weather" {
+		t.Errorf("expected tool_use event, got %+v", gotToolCall)
+	}
+	if gotToolCall != nil && !strings.Contains(gotToolCall.Function.Arguments, "Shanghai") {
+		t.Errorf("tool input not forwarded: %q", gotToolCall.Function.Arguments)
+	}
+	if gotFinish != "tool_calls" {
+		t.Errorf("expected finish_reason tool_calls, got %q", gotFinish)
+	}
+	if gotUsage == nil || gotUsage.TotalTokens != 15 {
+		t.Errorf("expected usage from metadata event, got %+v", gotUsage)
+	}
+}
+
+func TestChatStream_TextDeltas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"type":"contentBlockDelta","contentBlockIndex":0,"delta":{"text":"Hel"}}`+"\n")
+		_, _ = fmt.Fprintf(w, `{"type":"contentBlockDelta","contentBlockIndex":0,"delta":{"text":"lo"}}`+"\n")
+		_, _ = fmt.Fprintf(w, `{"type":"messageStop","stopReason":"end_turn"}`+"\n")
+	}))
+	defer srv.Close()
+
+	client := NewClient("prov-br", "Bedrock", srv.URL, "ak:sk")
+	ch, err := client.ChatStream(context.Background(), &provider.ChatRequest{
+		Model:    "amazon.nova-micro-v1:0",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("ChatStream failed: %v", err)
+	}
+
+	content := ""
+	var finish string
+	for ev := range ch {
+		content += ev.Content
+		if ev.FinishReason != "" {
+			finish = ev.FinishReason
+		}
+		if ev.Err != nil {
+			t.Fatalf("unexpected stream error: %v", ev.Err)
+		}
+	}
+	if content != "Hello" {
+		t.Errorf("text deltas mismatch: %q", content)
+	}
+	if finish != "stop" {
+		t.Errorf("expected finish_reason stop, got %q", finish)
 	}
 }
