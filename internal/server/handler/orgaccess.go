@@ -24,6 +24,20 @@ func resolveAllowedOrg(w http.ResponseWriter, r *http.Request, orgID string) (st
 	return orgID, true
 }
 
+// resolveWritableOrg is resolveAllowedOrg plus the org-scoped write check:
+// only platform admins and org admins may mutate org-scoped resources.
+func resolveWritableOrg(w http.ResponseWriter, r *http.Request, orgID string) (string, bool) {
+	if orgID == "" || orgID == "*" {
+		orgID = defaultOrgID
+	}
+	if !gwMiddleware.OrgAllowed(r.Context(), orgID) || !gwMiddleware.OrgCanWrite(r.Context(), orgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"org admin role required for this operation", "forbidden")
+		return "", false
+	}
+	return orgID, true
+}
+
 // adminOrgScope returns the caller's accessible organizations. When all is
 // true the caller is a platform admin / system token and sees everything.
 func adminOrgScope(r *http.Request) (orgs []string, all bool) {

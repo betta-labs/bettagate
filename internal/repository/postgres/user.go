@@ -120,6 +120,35 @@ func (r *UserRepository) ListOrgIDs(ctx context.Context, userID string) ([]strin
 	return orgIDs, nil
 }
 
+// ListOrgMemberships returns the user's memberships with org-scoped roles.
+func (r *UserRepository) ListOrgMemberships(ctx context.Context, userID string) ([]*domainUser.OrgMember, error) {
+	if userID == "" {
+		return nil, errors.New("user: empty id")
+	}
+	query := `
+		SELECT u.id, u.email, COALESCE(u.name, ''), uo.organization_id, uo.role, uo.created_at
+		FROM user_organizations uo
+		JOIN users u ON u.id = uo.user_id
+		WHERE uo.user_id = $1::uuid
+		ORDER BY uo.created_at
+	`
+	rows, err := r.pool.Query(ctx, query, userID)
+	if err != nil {
+		return nil, fmt.Errorf("user: list memberships failed: %w", err)
+	}
+	defer rows.Close()
+
+	var members []*domainUser.OrgMember
+	for rows.Next() {
+		var m domainUser.OrgMember
+		if err := rows.Scan(&m.UserID, &m.Email, &m.Name, &m.OrgID, &m.Role, &m.JoinedAt); err != nil {
+			return nil, fmt.Errorf("user: scan membership failed: %w", err)
+		}
+		members = append(members, &m)
+	}
+	return members, nil
+}
+
 // AddOrgMembership grants a user access to an organization.
 func (r *UserRepository) AddOrgMembership(ctx context.Context, userID, orgID, role string) error {
 	if userID == "" || orgID == "" {

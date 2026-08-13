@@ -46,7 +46,7 @@ func (h *RoutingHandler) Create(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "match_model and targets are required", "missing_parameters")
 		return
 	}
-	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	orgID, ok := resolveWritableOrg(w, r, req.OrgID)
 	if !ok {
 		return
 	}
@@ -194,9 +194,9 @@ func (h *RoutingHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if req.OrgID == "" {
 		req.OrgID = existing.OrgID
 	}
-	if !gwMiddleware.OrgAllowed(r.Context(), req.OrgID) {
+	if !gwMiddleware.OrgCanWrite(r.Context(), req.OrgID) {
 		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
-			"you do not have access to this organization", "forbidden")
+			"you do not have write access to this organization", "forbidden")
 		return
 	}
 	if req.Strategy == "" {

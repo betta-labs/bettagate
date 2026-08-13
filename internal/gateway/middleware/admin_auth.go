@@ -11,15 +11,25 @@ import (
 )
 
 const (
-	ContextKeyAdminUserID  contextKey = "admin_user_id"
-	ContextKeyAdminRole    contextKey = "admin_role"
-	ContextKeyAdminOrgs    contextKey = "admin_orgs"
-	ContextKeyAdminAllOrgs contextKey = "admin_all_orgs"
+	ContextKeyAdminUserID   contextKey = "admin_user_id"
+	ContextKeyAdminRole     contextKey = "admin_role"
+	ContextKeyAdminOrgs     contextKey = "admin_orgs"
+	ContextKeyAdminOrgRoles contextKey = "admin_org_roles"
+	ContextKeyAdminAllOrgs  contextKey = "admin_all_orgs"
 )
 
-// OrgMembershipLookup returns the organization IDs a user belongs to. It is
-// used to scope control-plane access for non-platform-admin SSO users.
-type OrgMembershipLookup func(ctx context.Context, userID string) ([]string, error)
+// OrgMembership is a user's membership in an organization with its org-scoped
+// role ("member" or "admin"). Role "admin" grants write access to that org's
+// providers/keys/routing/guardrails; "member" is read-only at org scope.
+type OrgMembership struct {
+	OrgID string
+	Role  string
+}
+
+// OrgMembershipLookup returns the organizations a user belongs to with their
+// org-scoped roles. Used to scope control-plane access for non-platform-admin
+// SSO users.
+type OrgMembershipLookup func(ctx context.Context, userID string) ([]OrgMembership, error)
 
 // AdminAuthConfig configures the control-plane admin auth middleware.
 type AdminAuthConfig struct {
@@ -73,13 +83,20 @@ func AdminAuthMiddleware(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 						// Platform admins operate across all organizations.
 						ctx = WithAdminOrgAccess(ctx, nil, true)
 					} else if cfg.OrgLookup != nil {
-						orgs, lookupErr := cfg.OrgLookup(r.Context(), claims.Sub)
+						memberships, lookupErr := cfg.OrgLookup(r.Context(), claims.Sub)
 						if lookupErr != nil {
 							normalize.WriteError(w, r, http.StatusUnauthorized, "auth_error",
 								"could not resolve organization access", "org_lookup_failed")
 							return
 						}
+						orgs := make([]string, 0, len(memberships))
+						roles := make(map[string]string, len(memberships))
+						for _, m := range memberships {
+							orgs = append(orgs, m.OrgID)
+							roles[m.OrgID] = m.Role
+						}
 						ctx = WithAdminOrgAccess(ctx, orgs, false)
+						ctx = WithAdminOrgRoles(ctx, roles)
 					} else {
 						ctx = WithAdminOrgAccess(ctx, nil, false)
 					}
@@ -145,6 +162,11 @@ func WithAdminOrgAccess(ctx context.Context, orgs []string, allOrgs bool) contex
 	return context.WithValue(ctx, ContextKeyAdminAllOrgs, allOrgs)
 }
 
+// WithAdminOrgRoles stores the org-scoped roles of the authenticated admin.
+func WithAdminOrgRoles(ctx context.Context, roles map[string]string) context.Context {
+	return context.WithValue(ctx, ContextKeyAdminOrgRoles, roles)
+}
+
 // AdminOrgAccess returns the caller's allowed organizations. The boolean is
 // true when access is unrestricted (all orgs).
 func AdminOrgAccess(ctx context.Context) ([]string, bool) {
@@ -169,6 +191,21 @@ func OrgAllowed(ctx context.Context, orgID string) bool {
 		}
 	}
 	return false
+}
+
+// AdminOrgRole returns the caller's role within orgID ("" when not a member).
+func AdminOrgRole(ctx context.Context, orgID string) string {
+	roles, _ := ctx.Value(ContextKeyAdminOrgRoles).(map[string]string)
+	return roles[orgID]
+}
+
+// OrgCanWrite reports whether the authenticated admin may mutate resources in
+// orgID: platform admins always, otherwise org-scoped "admin" role only.
+func OrgCanWrite(ctx context.Context, orgID string) bool {
+	if _, all := AdminOrgAccess(ctx); all {
+		return true
+	}
+	return AdminOrgRole(ctx, orgID) == "admin"
 }
 
 // bearerToken extracts a trimmed Bearer token from the Authorization header.

@@ -66,7 +66,7 @@ func (h *BudgetHandler) Upsert(w http.ResponseWriter, r *http.Request) {
 	if req.OrgID == "" || req.OrgID == "*" {
 		req.OrgID = defaultOrgID
 	}
-	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	orgID, ok := resolveWritableOrg(w, r, req.OrgID)
 	if !ok {
 		return
 	}
@@ -104,9 +104,9 @@ func (h *BudgetHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "organization_id is required", "missing_parameters")
 		return
 	}
-	if !gwMiddleware.OrgAllowed(r.Context(), orgID) {
+	if !gwMiddleware.OrgCanWrite(r.Context(), orgID) {
 		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
-			"you do not have access to this organization", "forbidden")
+			"you do not have write access to this organization", "forbidden")
 		return
 	}
 

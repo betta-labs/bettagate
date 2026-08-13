@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -35,6 +36,31 @@ func NewSSOHandler(userRepo *postgres.UserRepository, masterSecret string) *SSOH
 	if ghClientID != "" && ghSecret != "" {
 		gh := sso.NewGitHubOAuthProvider(ghClientID, ghSecret)
 		providers["github"] = gh
+	}
+
+	// Google (OpenID Connect).
+	if googleID := os.Getenv("BG_SSO_GOOGLE_CLIENT_ID"); googleID != "" {
+		googleSecret := os.Getenv("BG_SSO_GOOGLE_CLIENT_SECRET")
+		if googleSecret != "" {
+			if gp, err := sso.NewOIDCProvider("google", googleID, googleSecret, sso.GoogleDiscoveryURL); err == nil {
+				providers["google"] = gp
+			} else {
+				log.Printf("sso: google provider disabled: %v", err)
+			}
+		}
+	}
+
+	// Generic OpenID Connect provider (Okta, Keycloak, Azure AD, ...).
+	if discoveryURL := os.Getenv("BG_SSO_OIDC_DISCOVERY_URL"); discoveryURL != "" {
+		oidcID := os.Getenv("BG_SSO_OIDC_CLIENT_ID")
+		oidcSecret := os.Getenv("BG_SSO_OIDC_CLIENT_SECRET")
+		if oidcID != "" && oidcSecret != "" {
+			if op, err := sso.NewOIDCProvider("oidc", oidcID, oidcSecret, discoveryURL); err == nil {
+				providers["oidc"] = op
+			} else {
+				log.Printf("sso: oidc provider disabled: %v", err)
+			}
+		}
 	}
 
 	return &SSOHandler{

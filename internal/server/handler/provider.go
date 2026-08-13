@@ -41,11 +41,15 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name, base_url and api_key are required", "missing_parameters")
 		return
 	}
-	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	orgID, ok := resolveWritableOrg(w, r, req.OrgID)
 	if !ok {
 		return
 	}
 	req.OrgID = orgID
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "provider repository unavailable", "unavailable")
+		return
+	}
 
 	p := &domainProvider.Provider{
 		OrgID:   req.OrgID,
@@ -113,6 +117,17 @@ func (h *ProviderHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "provider id is required", "missing_id")
 		return
 	}
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "provider repository unavailable", "unavailable")
+		return
+	}
+	if existing, getErr := h.repo.GetByID(r.Context(), id); getErr == nil && existing != nil {
+		if !gwMiddleware.OrgCanWrite(r.Context(), existing.OrgID) {
+			normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+				"you do not have write access to this organization", "forbidden")
+			return
+		}
+	}
 
 	if err := h.repo.Delete(r.Context(), id); err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "delete_failed")
@@ -135,15 +150,19 @@ func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "provider id is required", "missing_id")
 		return
 	}
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "provider repository unavailable", "unavailable")
+		return
+	}
 
 	existing, err := h.repo.GetByID(r.Context(), id)
 	if err != nil || existing == nil {
 		normalize.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "provider not found", "not_found")
 		return
 	}
-	if !gwMiddleware.OrgAllowed(r.Context(), existing.OrgID) {
+	if !gwMiddleware.OrgCanWrite(r.Context(), existing.OrgID) {
 		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
-			"you do not have access to this organization", "forbidden")
+			"you do not have write access to this organization", "forbidden")
 		return
 	}
 

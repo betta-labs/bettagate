@@ -176,9 +176,9 @@ func TestAdminAuth_OrgMembershipScoping(t *testing.T) {
 
 	mw := AdminAuthMiddleware(AdminAuthConfig{
 		MasterSecret: secret,
-		OrgLookup: func(_ context.Context, userID string) ([]string, error) {
+		OrgLookup: func(_ context.Context, userID string) ([]OrgMembership, error) {
 			if userID == "org-user" {
-				return []string{"org-a"}, nil
+				return []OrgMembership{{OrgID: "org-a", Role: "admin"}}, nil
 			}
 			return nil, nil
 		},
@@ -188,7 +188,13 @@ func TestAdminAuth_OrgMembershipScoping(t *testing.T) {
 			_, _ = w.Write([]byte("all"))
 			return
 		}
-		_, _ = fmt.Fprintf(w, "%s:%v:%v", strings.Join(orgs, ","), OrgAllowed(r.Context(), "org-a"), OrgAllowed(r.Context(), "org-b"))
+		_, _ = fmt.Fprintf(w, "%s:%v:%v:%v:%v",
+			strings.Join(orgs, ","),
+			OrgAllowed(r.Context(), "org-a"),
+			OrgAllowed(r.Context(), "org-b"),
+			OrgCanWrite(r.Context(), "org-a"),
+			OrgCanWrite(r.Context(), "org-b"),
+		)
 	}))
 
 	// Org-scoped user (role "user") sees only its member organizations.
@@ -200,7 +206,7 @@ func TestAdminAuth_OrgMembershipScoping(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/providers", nil)
 	req.AddCookie(&http.Cookie{Name: "bg_session", Value: token})
 	mw.ServeHTTP(rec, req)
-	if body := rec.Body.String(); body != "org-a:true:false" {
+	if body := rec.Body.String(); body != "org-a:true:false:true:false" {
 		t.Errorf("org-scoped access mismatch, got %q", body)
 	}
 
@@ -221,5 +227,8 @@ func TestAdminAuth_OrgMembershipScoping(t *testing.T) {
 func TestOrgAllowed_FailsClosedWithoutContext(t *testing.T) {
 	if OrgAllowed(context.Background(), "org-a") {
 		t.Error("expected OrgAllowed to fail closed without admin context")
+	}
+	if OrgCanWrite(context.Background(), "org-a") {
+		t.Error("expected OrgCanWrite to fail closed without admin context")
 	}
 }
