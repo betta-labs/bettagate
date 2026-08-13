@@ -30,11 +30,14 @@
 | 预算无管理界面 / OpenAPI 缺端点 | ✅ | 新增 `/budgets` Web 页面；OpenAPI 补齐 organizations/applications/budgets/guardrails/webhooks/usage/auth |
 | OTel 链路不导出 | ✅ | 接入 OTLP HTTP exporter（`BG_OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT`），gateway 请求与 provider 执行均产出真实 span；上游经 tracing RoundTripper 自动注入 traceparent；见 `internal/observability/tracer.go`、`internal/provider/http_client.go` |
 | Redis 熔断状态共享 | ✅ | `CircuitStateStore` 接口 + Redis 实现（open 状态带 TTL 持久化、成功即清除），多副本共享熔断；无 Redis 时回退内存态；见 `internal/routing/circuit.go`、`redis_store.go` |
-| RBAC org 成员级隔离 | ✅ | `user_organizations` 成员表（`migrations/000006_org_members.up.sql`）+ `AdminAuthMiddleware.OrgLookup` 注入成员上下文；非平台管理员（`BG_SSO_DEFAULT_ROLE=user` 时）只能操作所属 org，敏感 handler（provider/apikey/application/budget/routing）写操作与列表均按成员范围过滤，无上下文时 fail-closed 403；成员管理 API 待补 |
+| RBAC org 成员级隔离 | ✅ | 成员表 + 成员上下文（含 org 角色）；**普通 member 只读、org-admin 可写**（`OrgCanWrite`），provider/apikey/application/budget/routing 变更均校验；列表按成员范围过滤，无上下文 fail-closed；成员管理 API 见下 |
 | 语义缓存 | ✅ | `internal/cache`：Embedder + Store（MemoryStore/RedisStore）+ 余弦相似度；管线只缓存确定性（temperature=0/未设）、非流式、无工具、无多模态、无 PII 的请求；`BG_CACHE_*` 环境变量启用（阈值/TTL/嵌入模型）；命中产出 `cache_hit` usage 事件与 Prometheus 指标 |
 | 条件路由 / Canary | ✅ | Target 支持 `conditions`（`X-BettaGate-*` 请求头 → 属性，精确/逗号 OR/大小写不敏感匹配）；策略扩展 `weighted`/`round_robin`/`canary`（迁移 000007）；resolver 按属性过滤目标，canary 权重走 Smooth WRR；Web 控制台可配置 |
 | Bedrock 真流式 + SigV4 | ✅ | 实现 AWS Signature V4（经官方 get-vanilla 测试向量验证）+ ConverseStream SSE 解析（text/toolUse/stopReason/usage/错误事件），非流式 Converse 亦改用签名请求；凭证格式 `accessKey:secretKey[:sessionToken]` |
 | 成员管理 API | ✅ | `/api/v1/organizations/{id}/members` 列表/添加（按 email）/改角色/移除；平台管理员或 org 级 admin（`user_organizations.role=admin`）可管理，普通成员 403 |
+| SSO 兑现 | ✅ | 真实 Google OAuth2 / 通用 OIDC（discovery + userinfo + **id_token RS256/ES256 验签**），`BG_SSO_GOOGLE_CLIENT_ID/SECRET`、`BG_SSO_OIDC_DISCOVERY_URL/CLIENT_ID/SECRET`；mock 保留用于开发 |
+| Key/App 级配额 | ✅ | `api_keys`/`applications` 新增 `monthly_budget_usd`（迁移 000008）；配额中间件按 **Key → App → Org** 三级检查（任一超限 429，软阈值带 `X-Budget-Warning`）；`PUT /api-keys/{id}` 可改预算，Web 表单已支持 |
+| 管理面审计 | ✅ | `admin_events` 表（迁移 000009）+ 审计中间件记录控制面变更（谁/何时/改了什么）+ `GET /api/v1/audit/events`（仅平台管理员） |
 
 ---
 

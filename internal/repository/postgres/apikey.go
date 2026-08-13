@@ -33,9 +33,9 @@ func (r *APIKeyRepository) Create(ctx context.Context, key *apikey.APIKey) error
 
 	query := `
 		INSERT INTO api_keys (
-			id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, expires_at, metadata, created_at
+			id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, expires_at, monthly_budget_usd, metadata, created_at
 		) VALUES (
-			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE(NULLIF($11, '0001-01-01T00:00:00Z'::timestamptz), now())
+			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE(NULLIF($12, '0001-01-01T00:00:00Z'::timestamptz), now())
 		) RETURNING id, created_at
 	`
 
@@ -49,6 +49,7 @@ func (r *APIKeyRepository) Create(ctx context.Context, key *apikey.APIKey) error
 		key.MaskedKey,
 		key.Status,
 		key.ExpiresAt,
+		key.MonthlyBudgetUSD,
 		metadataJSON,
 		key.CreatedAt,
 	).Scan(&key.ID, &key.CreatedAt)
@@ -65,7 +66,7 @@ func (r *APIKeyRepository) GetByHash(ctx context.Context, hash string) (*apikey.
 	}
 
 	query := `
-		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, metadata, created_at
+		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
 		FROM api_keys
 		WHERE key_hash = $1
 	`
@@ -84,6 +85,7 @@ func (r *APIKeyRepository) GetByHash(ctx context.Context, hash string) (*apikey.
 		&key.Status,
 		&key.LastUsedAt,
 		&key.ExpiresAt,
+		&key.MonthlyBudgetUSD,
 		&metadataJSON,
 		&key.CreatedAt,
 	)
@@ -104,7 +106,7 @@ func (r *APIKeyRepository) GetByHash(ctx context.Context, hash string) (*apikey.
 
 func (r *APIKeyRepository) GetByID(ctx context.Context, id string) (*apikey.APIKey, error) {
 	query := `
-		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, metadata, created_at
+		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
 		FROM api_keys
 		WHERE id = $1::uuid
 	`
@@ -123,6 +125,7 @@ func (r *APIKeyRepository) GetByID(ctx context.Context, id string) (*apikey.APIK
 		&key.Status,
 		&key.LastUsedAt,
 		&key.ExpiresAt,
+		&key.MonthlyBudgetUSD,
 		&metadataJSON,
 		&key.CreatedAt,
 	)
@@ -143,7 +146,7 @@ func (r *APIKeyRepository) GetByID(ctx context.Context, id string) (*apikey.APIK
 
 func (r *APIKeyRepository) ListByOrgID(ctx context.Context, orgID string) ([]*apikey.APIKey, error) {
 	query := `
-		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, metadata, created_at
+		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
 		FROM api_keys
 		WHERE organization_id = $1::uuid
 		ORDER BY created_at DESC
@@ -171,6 +174,7 @@ func (r *APIKeyRepository) ListByOrgID(ctx context.Context, orgID string) ([]*ap
 			&key.Status,
 			&key.LastUsedAt,
 			&key.ExpiresAt,
+			&key.MonthlyBudgetUSD,
 			&metadataJSON,
 			&key.CreatedAt,
 		); err != nil {
@@ -187,7 +191,7 @@ func (r *APIKeyRepository) ListByOrgID(ctx context.Context, orgID string) ([]*ap
 
 func (r *APIKeyRepository) ListAll(ctx context.Context) ([]*apikey.APIKey, error) {
 	query := `
-		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, metadata, created_at
+		SELECT id, organization_id, application_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
 		FROM api_keys
 		ORDER BY created_at DESC
 	`
@@ -214,6 +218,7 @@ func (r *APIKeyRepository) ListAll(ctx context.Context) ([]*apikey.APIKey, error
 			&key.Status,
 			&key.LastUsedAt,
 			&key.ExpiresAt,
+			&key.MonthlyBudgetUSD,
 			&metadataJSON,
 			&key.CreatedAt,
 		); err != nil {
@@ -233,6 +238,23 @@ func (r *APIKeyRepository) Revoke(ctx context.Context, id string) error {
 	_, err := r.pool.Exec(ctx, query, id)
 	if err != nil {
 		return fmt.Errorf("apikey: revoke failed: %w", err)
+	}
+	return nil
+}
+
+// Update updates a key's name and monthly budget limit.
+func (r *APIKeyRepository) Update(ctx context.Context, key *apikey.APIKey) error {
+	if key == nil || key.ID == "" {
+		return errors.New("apikey: id is required")
+	}
+	query := `
+		UPDATE api_keys SET
+			name = COALESCE(NULLIF($2, ''), name),
+			monthly_budget_usd = COALESCE($3, monthly_budget_usd)
+		WHERE id = $1::uuid
+	`
+	if _, err := r.pool.Exec(ctx, query, key.ID, key.Name, key.MonthlyBudgetUSD); err != nil {
+		return fmt.Errorf("apikey: update failed: %w", err)
 	}
 	return nil
 }

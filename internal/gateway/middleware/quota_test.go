@@ -7,58 +7,90 @@ import (
 	"testing"
 )
 
-func TestQuotaMiddleware_SoftAndHardLimits(t *testing.T) {
-	budget := 100.0
-	softRatio := 0.80
+func quotaTestContext(orgID, keyID, appID string) context.Context {
+	ctx := context.Background()
+	ctx = context.WithValue(ctx, ContextKeyOrgID, orgID)
+	if keyID != "" {
+		ctx = context.WithValue(ctx, ContextKeyAPIKeyID, keyID)
+	}
+	if appID != "" {
+		ctx = context.WithValue(ctx, ContextKeyAppID, appID)
+	}
+	return ctx
+}
 
-	var currentSpend float64
+func runQuota(t *testing.T, snap *QuotaSnapshot, orgID, keyID, appID string) *httptest.ResponseRecorder {
+	t.Helper()
+	getter := func(_ context.Context, _, _, _ string) (*QuotaSnapshot, error) { return snap, nil }
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	handler := QuotaMiddleware(getter)(next)
+	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req.WithContext(quotaTestContext(orgID, keyID, appID)))
+	return rec
+}
 
-	getter := func(orgID string) (*float64, *float64, float64, error) {
-		return &budget, &softRatio, currentSpend, nil
+func TestQuotaMiddleware_MultiLevelHardLimits(t *testing.T) {
+	// Key exceeded -> 429 (even when app/org have room).
+	rec := runQuota(t, &QuotaSnapshot{
+		Key: &QuotaLevel{Budget: 100, Spend: 105, Set: true},
+		App: &QuotaLevel{Budget: 1000, Spend: 10, Set: true},
+		Org: &QuotaLevel{Budget: 10000, Spend: 100, Set: true},
+	}, "org-1", "key-1", "app-1")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("key over budget: expected 429, got %d", rec.Code)
 	}
 
-	mw := QuotaMiddleware(getter)
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	handler := mw(next)
-
-	// Scenario 1: Normal spend ($50 / $100) -> 200 OK, no warning header
-	currentSpend = 50.0
-	req1 := httptest.NewRequest("POST", "/v1/chat/completions", nil)
-	ctx1 := context.WithValue(req1.Context(), ContextKeyOrgID, "org-1")
-	rec1 := httptest.NewRecorder()
-	handler.ServeHTTP(rec1, req1.WithContext(ctx1))
-
-	if rec1.Code != http.StatusOK {
-		t.Errorf("req1 expected 200, got %d", rec1.Code)
-	}
-	if rec1.Header().Get("X-Budget-Warning") != "" {
-		t.Errorf("req1 unexpected budget warning header")
+	// Key under, app exceeded -> 429.
+	rec = runQuota(t, &QuotaSnapshot{
+		Key: &QuotaLevel{Budget: 100, Spend: 10, Set: true},
+		App: &QuotaLevel{Budget: 50, Spend: 51, Set: true},
+		Org: &QuotaLevel{Budget: 10000, Spend: 100, Set: true},
+	}, "org-1", "key-1", "app-1")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("app over budget: expected 429, got %d", rec.Code)
 	}
 
-	// Scenario 2: Soft Limit spend ($85 / $100) -> 200 OK with X-Budget-Warning header
-	currentSpend = 85.0
-	req2 := httptest.NewRequest("POST", "/v1/chat/completions", nil)
-	ctx2 := context.WithValue(req2.Context(), ContextKeyOrgID, "org-1")
-	rec2 := httptest.NewRecorder()
-	handler.ServeHTTP(rec2, req2.WithContext(ctx2))
-
-	if rec2.Code != http.StatusOK {
-		t.Errorf("req2 expected 200, got %d", rec2.Code)
+	// Key/app under, org exceeded -> 429.
+	rec = runQuota(t, &QuotaSnapshot{
+		Key: &QuotaLevel{Budget: 100, Spend: 10, Set: true},
+		Org: &QuotaLevel{Budget: 50, Spend: 60, Set: true},
+	}, "org-1", "key-1", "")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("org over budget: expected 429, got %d", rec.Code)
 	}
-	if rec2.Header().Get("X-Budget-Warning") == "" {
-		t.Errorf("req2 missing expected X-Budget-Warning header")
+}
+
+func TestQuotaMiddleware_SoftWarningAndPass(t *testing.T) {
+	// Key spend at 85% -> 200 with X-Budget-Warning.
+	rec := runQuota(t, &QuotaSnapshot{
+		Key:       &QuotaLevel{Budget: 100, Spend: 85, Set: true},
+		Org:       &QuotaLevel{Budget: 1000, Spend: 10, Set: true},
+		SoftRatio: 0.8,
+	}, "org-1", "key-1", "")
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 at soft threshold, got %d", rec.Code)
+	}
+	if rec.Header().Get("X-Budget-Warning") == "" {
+		t.Error("expected X-Budget-Warning header at soft threshold")
 	}
 
-	// Scenario 3: Hard Limit spend ($105 / $100) -> 429 Too Many Requests (budget_exceeded)
-	currentSpend = 105.0
-	req3 := httptest.NewRequest("POST", "/v1/chat/completions", nil)
-	ctx3 := context.WithValue(req3.Context(), ContextKeyOrgID, "org-1")
-	rec3 := httptest.NewRecorder()
-	handler.ServeHTTP(rec3, req3.WithContext(ctx3))
+	// All under soft threshold -> 200 without warning.
+	rec = runQuota(t, &QuotaSnapshot{
+		Key:       &QuotaLevel{Budget: 100, Spend: 50, Set: true},
+		Org:       &QuotaLevel{Budget: 1000, Spend: 10, Set: true},
+		SoftRatio: 0.8,
+	}, "org-1", "key-1", "")
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 under soft threshold, got %d", rec.Code)
+	}
+	if rec.Header().Get("X-Budget-Warning") != "" {
+		t.Error("unexpected X-Budget-Warning header")
+	}
 
-	if rec3.Code != http.StatusTooManyRequests {
-		t.Errorf("req3 expected 429 Too Many Requests, got %d", rec3.Code)
+	// Nil snapshot disables enforcement.
+	rec = runQuota(t, nil, "org-1", "key-1", "")
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200 with nil snapshot, got %d", rec.Code)
 	}
 }

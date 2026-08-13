@@ -14,6 +14,7 @@ export default function APIKeysPage() {
   // Form
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('sk-betta-live');
+  const [monthlyBudget, setMonthlyBudget] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -46,12 +47,14 @@ export default function APIKeysPage() {
       const res = await api.createAPIKey({
         name,
         key_prefix: prefix,
+        ...(monthlyBudget ? { monthly_budget_usd: parseFloat(monthlyBudget) } : {}),
       });
       if (res.raw_key) {
         setCreatedRawKey(res.raw_key);
       }
       setShowModal(false);
       setName('');
+      setMonthlyBudget('');
       fetchKeys();
     } catch (err: any) {
       setError(err.message || 'Failed to generate key');
@@ -184,6 +187,19 @@ export default function APIKeysPage() {
                   value={prefix}
                   onChange={(e) => setPrefix(e.target.value)}
                   placeholder="sk-betta-live"
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Monthly Budget (USD, optional)</label>
+                <input
+                  className="form-input"
+                  type="number"
+                  min="0"
+                  step="any"
+                  placeholder="e.g. 100"
+                  value={monthlyBudget}
+                  onChange={(e) => setMonthlyBudget(e.target.value)}
                 />
               </div>
 

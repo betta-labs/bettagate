@@ -37,6 +37,31 @@ to `user`; they will only see/manage organizations listed in
 export BG_SSO_DEFAULT_ROLE=user
 ```
 
+## SSO Providers
+
+Beyond GitHub, BettaGate supports Google and any generic OpenID Connect
+provider (Okta, Keycloak, Azure AD, ...) with ID-token signature verification:
+
+```bash
+# Google
+export BG_SSO_GOOGLE_CLIENT_ID=...
+export BG_SSO_GOOGLE_CLIENT_SECRET=...
+
+# Generic OIDC
+export BG_SSO_OIDC_DISCOVERY_URL=https://idp.example.com/.well-known/openid-configuration
+export BG_SSO_OIDC_CLIENT_ID=...
+export BG_SSO_OIDC_CLIENT_SECRET=...
+```
+
+## Fine-Grained Quotas & Audit
+
+- API keys and applications accept `monthly_budget_usd` (create/update). The
+  data plane checks API-key → application → organization budgets in order;
+  the first exceeded level returns `429 budget_exceeded`.
+- Control-plane mutations (create/update/delete of providers, keys, routing
+  rules, budgets, members, ...) are recorded in `admin_events` and readable by
+  platform admins via `GET /api/v1/audit/events`.
+
 ## Semantic Cache
 
 The gateway can serve semantically similar requests from a response cache

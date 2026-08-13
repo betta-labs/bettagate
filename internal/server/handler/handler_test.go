@@ -143,6 +143,27 @@ func TestMemberAdd_Validation(t *testing.T) {
 	}
 }
 
+func TestAuditList_RequiresPlatformAdmin(t *testing.T) {
+	h := NewAuditHandler(nil)
+
+	// No admin context -> 403.
+	req := httptest.NewRequest("GET", "/api/v1/audit/events", nil)
+	rec := httptest.NewRecorder()
+	h.List(rec, req)
+	if res := rec.Result(); res.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 without platform admin, got %d", res.StatusCode)
+	}
+
+	// Platform admin + nil repo -> 200 empty.
+	req2 := httptest.NewRequest("GET", "/api/v1/audit/events", nil)
+	ctx := gwMiddleware.WithAdminOrgAccess(context.Background(), nil, true)
+	rec2 := httptest.NewRecorder()
+	h.List(rec2, req2.WithContext(ctx))
+	if res := rec2.Result(); res.StatusCode != http.StatusOK {
+		t.Errorf("expected 200 for platform admin, got %d", res.StatusCode)
+	}
+}
+
 func TestProviderCreate_OrgAccessDenied(t *testing.T) {
 	h := NewProviderHandler(nil)
 
@@ -161,6 +182,26 @@ func TestProviderCreate_OrgAccessDenied(t *testing.T) {
 	h.Create(rec2, req2.WithContext(ctx))
 	if res := rec2.Result(); res.StatusCode != http.StatusForbidden {
 		t.Errorf("expected 403 for non-member org, got %d", res.StatusCode)
+	}
+
+	// A plain member (role=member) of org-a cannot create providers.
+	req3 := httptest.NewRequest("POST", "/api/v1/providers", bytes.NewReader([]byte(body)))
+	ctx3 := gwMiddleware.WithAdminOrgAccess(context.Background(), []string{"org-a"}, false)
+	ctx3 = gwMiddleware.WithAdminOrgRoles(ctx3, map[string]string{"org-a": "member"})
+	rec3 := httptest.NewRecorder()
+	h.Create(rec3, req3.WithContext(ctx3))
+	if res := rec3.Result(); res.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 for plain member, got %d", res.StatusCode)
+	}
+
+	// Org admin of org-a passes the write check (nil repo -> 503, not panic).
+	req4 := httptest.NewRequest("POST", "/api/v1/providers", bytes.NewReader([]byte(body)))
+	ctx4 := gwMiddleware.WithAdminOrgAccess(context.Background(), []string{"org-a"}, false)
+	ctx4 = gwMiddleware.WithAdminOrgRoles(ctx4, map[string]string{"org-a": "admin"})
+	rec4 := httptest.NewRecorder()
+	h.Create(rec4, req4.WithContext(ctx4))
+	if res := rec4.Result(); res.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("expected 503 with nil repo for org admin, got %d", res.StatusCode)
 	}
 }
 

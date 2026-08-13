@@ -19,12 +19,13 @@ func NewApplicationHandler(repo *postgres.ApplicationRepository) *ApplicationHan
 }
 
 type upsertApplicationRequest struct {
-	OrgID       string         `json:"organization_id"`
-	Name        string         `json:"name"`
-	Type        *string        `json:"type,omitempty"`
-	Description *string        `json:"description,omitempty"`
-	Status      string         `json:"status,omitempty"`
-	Metadata    map[string]any `json:"metadata,omitempty"`
+	OrgID            string         `json:"organization_id"`
+	Name             string         `json:"name"`
+	Type             *string        `json:"type,omitempty"`
+	Description      *string        `json:"description,omitempty"`
+	Status           string         `json:"status,omitempty"`
+	MonthlyBudgetUSD *float64       `json:"monthly_budget_usd,omitempty"`
+	Metadata         map[string]any `json:"metadata,omitempty"`
 }
 
 func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +41,7 @@ func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name is required", "missing_parameters")
 		return
 	}
-	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	orgID, ok := resolveWritableOrg(w, r, req.OrgID)
 	if !ok {
 		return
 	}
@@ -52,7 +53,7 @@ func (h *ApplicationHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	app := &domainApp.Application{
 		OrgID: req.OrgID, Name: req.Name, Type: req.Type, Description: req.Description,
-		Status: req.Status, Metadata: req.Metadata,
+		Status: req.Status, MonthlyBudgetUSD: req.MonthlyBudgetUSD, Metadata: req.Metadata,
 	}
 	if err := h.repo.Create(r.Context(), app); err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "create_failed")
@@ -123,7 +124,7 @@ func (h *ApplicationHandler) Update(w http.ResponseWriter, r *http.Request) {
 
 	app := &domainApp.Application{
 		ID: id, Name: req.Name, Type: req.Type, Description: req.Description,
-		Status: req.Status, Metadata: req.Metadata,
+		Status: req.Status, MonthlyBudgetUSD: req.MonthlyBudgetUSD, Metadata: req.Metadata,
 	}
 	if err := h.repo.Update(r.Context(), app); err != nil {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", err.Error(), "update_failed")

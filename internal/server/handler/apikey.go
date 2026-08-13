@@ -6,8 +6,10 @@ import (
 
 	"github.com/betta-labs/bettagate/internal/auth"
 	domainAPIKey "github.com/betta-labs/bettagate/internal/domain/apikey"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
+	"github.com/go-chi/chi/v5"
 )
 
 type APIKeyHandler struct {
@@ -19,10 +21,11 @@ func NewAPIKeyHandler(repo *postgres.APIKeyRepository) *APIKeyHandler {
 }
 
 type createAPIKeyRequest struct {
-	OrgID     string  `json:"organization_id"`
-	AppID     *string `json:"application_id,omitempty"`
-	Name      string  `json:"name"`
-	KeyPrefix string  `json:"key_prefix,omitempty"`
+	OrgID            string   `json:"organization_id"`
+	AppID            *string  `json:"application_id,omitempty"`
+	Name             string   `json:"name"`
+	KeyPrefix        string   `json:"key_prefix,omitempty"`
+	MonthlyBudgetUSD *float64 `json:"monthly_budget_usd,omitempty"`
 }
 
 type createAPIKeyResponse struct {
@@ -44,7 +47,7 @@ func (h *APIKeyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name is required", "missing_parameters")
 		return
 	}
-	orgID, ok := resolveAllowedOrg(w, r, req.OrgID)
+	orgID, ok := resolveWritableOrg(w, r, req.OrgID)
 	if !ok {
 		return
 	}
@@ -62,13 +65,14 @@ func (h *APIKeyHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	keyEntity := &domainAPIKey.APIKey{
-		OrgID:     req.OrgID,
-		AppID:     req.AppID,
-		Name:      req.Name,
-		KeyPrefix: prefix,
-		KeyHash:   keyHash,
-		MaskedKey: maskedKey,
-		Status:    "active",
+		OrgID:            req.OrgID,
+		AppID:            req.AppID,
+		Name:             req.Name,
+		KeyPrefix:        prefix,
+		KeyHash:          keyHash,
+		MaskedKey:        maskedKey,
+		Status:           "active",
+		MonthlyBudgetUSD: req.MonthlyBudgetUSD,
 	}
 
 	if err := h.repo.Create(r.Context(), keyEntity); err != nil {
@@ -133,4 +137,47 @@ func (h *APIKeyHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{
 		"message": "API key revoked successfully",
 	})
+}
+
+type updateAPIKeyRequest struct {
+	Name             string   `json:"name,omitempty"`
+	MonthlyBudgetUSD *float64 `json:"monthly_budget_usd,omitempty"`
+}
+
+func (h *APIKeyHandler) Update(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		id = r.URL.Query().Get("id")
+	}
+	if id == "" {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "id parameter is required", "missing_id")
+		return
+	}
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "api key repository unavailable", "unavailable")
+		return
+	}
+
+	existing, err := h.repo.GetByID(r.Context(), id)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "api key not found", "not_found")
+		return
+	}
+	if !gwMiddleware.OrgCanWrite(r.Context(), existing.OrgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have write access to this organization", "forbidden")
+		return
+	}
+
+	var req updateAPIKeyRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
+		return
+	}
+	updated := &domainAPIKey.APIKey{ID: id, Name: req.Name, MonthlyBudgetUSD: req.MonthlyBudgetUSD}
+	if err := h.repo.Update(r.Context(), updated); err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "update_failed")
+		return
+	}
+	normalize.WriteJSON(w, http.StatusOK, updated)
 }

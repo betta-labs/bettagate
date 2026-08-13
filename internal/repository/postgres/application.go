@@ -20,13 +20,13 @@ func NewApplicationRepository(pool *pgxpool.Pool) *ApplicationRepository {
 	return &ApplicationRepository{pool: pool}
 }
 
-const appColumns = `id, organization_id, name, type, description, status, metadata, created_at, updated_at`
+const appColumns = `id, organization_id, name, type, description, status, monthly_budget_usd, metadata, created_at, updated_at`
 
 func scanApplication(row pgx.Row) (*domainApp.Application, error) {
 	var app domainApp.Application
 	var metaJSON []byte
 	if err := row.Scan(
-		&app.ID, &app.OrgID, &app.Name, &app.Type, &app.Description, &app.Status, &metaJSON, &app.CreatedAt, &app.UpdatedAt,
+		&app.ID, &app.OrgID, &app.Name, &app.Type, &app.Description, &app.Status, &app.MonthlyBudgetUSD, &metaJSON, &app.CreatedAt, &app.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -47,10 +47,10 @@ func (r *ApplicationRepository) Create(ctx context.Context, app *domainApp.Appli
 	query := `
 		INSERT INTO applications (id, organization_id, name, type, description, status, metadata, created_at, updated_at)
 		VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2::uuid, $3, $4, $5,
-		        COALESCE(NULLIF($6, ''), 'active'), $7, now(), now())
+		        COALESCE(NULLIF($6, ''), 'active'), $7, $8, now(), now())
 		RETURNING ` + appColumns
 	created, err := scanApplication(r.pool.QueryRow(ctx, query,
-		app.ID, app.OrgID, app.Name, app.Type, app.Description, app.Status, metaJSON))
+		app.ID, app.OrgID, app.Name, app.Type, app.Description, app.Status, app.MonthlyBudgetUSD, metaJSON))
 	if err != nil {
 		return fmt.Errorf("application: create failed: %w", err)
 	}
@@ -119,12 +119,13 @@ func (r *ApplicationRepository) Update(ctx context.Context, app *domainApp.Appli
 			type = COALESCE($3, type),
 			description = COALESCE($4, description),
 			status = COALESCE(NULLIF($5, ''), status),
-			metadata = $6,
+			monthly_budget_usd = COALESCE($6, monthly_budget_usd),
+			metadata = $7,
 			updated_at = now()
 		WHERE id = $1::uuid
 		RETURNING ` + appColumns
 	updated, err := scanApplication(r.pool.QueryRow(ctx, query,
-		app.ID, app.Name, app.Type, app.Description, app.Status, metaJSON))
+		app.ID, app.Name, app.Type, app.Description, app.Status, app.MonthlyBudgetUSD, metaJSON))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errors.New("application: not found")

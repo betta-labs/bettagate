@@ -201,6 +201,34 @@ func (r *UsageRepository) GetAppSummary(ctx context.Context, appID string, from,
 	return summary, nil
 }
 
+func (r *UsageRepository) GetKeySummary(ctx context.Context, keyID string, from, to time.Time) (*domainUsage.UsageSummary, error) {
+	query := `
+		SELECT
+			COALESCE(COUNT(*), 0) AS total_requests,
+			COALESCE(SUM(input_tokens), 0) AS total_prompt_tokens,
+			COALESCE(SUM(output_tokens), 0) AS total_completion_tokens,
+			COALESCE(SUM(total_tokens), 0) AS total_tokens,
+			COALESCE(SUM(estimated_cost), 0.0) AS total_cost
+		FROM usage_events
+		WHERE api_key_id = $1::uuid AND created_at >= $2 AND created_at <= $3
+	`
+
+	summary := &domainUsage.UsageSummary{
+		PeriodStart: from,
+		PeriodEnd:   to,
+	}
+	if err := r.pool.QueryRow(ctx, query, keyID, from, to).Scan(
+		&summary.TotalRequests,
+		&summary.TotalPromptTokens,
+		&summary.TotalCompletionTokens,
+		&summary.TotalTokens,
+		&summary.TotalCost,
+	); err != nil {
+		return nil, fmt.Errorf("usage: query key summary failed: %w", err)
+	}
+	return summary, nil
+}
+
 func (r *UsageRepository) ListEvents(ctx context.Context, limit int) ([]*domainUsage.UsageEvent, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50

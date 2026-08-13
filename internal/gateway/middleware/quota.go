@@ -1,16 +1,36 @@
 package middleware
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 )
 
-type OrgBudgetGetter func(orgID string) (monthlyBudget *float64, softRatio *float64, currentSpend float64, err error)
+// QuotaLevel is one budget dimension (API key, application or organization).
+type QuotaLevel struct {
+	Budget float64
+	Spend  float64
+	Set    bool
+}
 
-// QuotaMiddleware enforces enterprise Monthly Budget Quotas with Soft (80%) warning and Hard (100%) block limits.
-func QuotaMiddleware(getter OrgBudgetGetter) func(http.Handler) http.Handler {
+// QuotaSnapshot carries the effective budgets for the request dimensions.
+type QuotaSnapshot struct {
+	Key       *QuotaLevel
+	App       *QuotaLevel
+	Org       *QuotaLevel
+	SoftRatio float64
+}
+
+// QuotaGetter resolves the monthly budget snapshot for a request. Returning a
+// nil snapshot disables quota enforcement for that request.
+type QuotaGetter func(ctx context.Context, keyID, appID, orgID string) (*QuotaSnapshot, error)
+
+// QuotaMiddleware enforces enterprise Monthly Budget Quotas with Soft (80%)
+// warning and Hard (100%) block limits. Checks run at API-key level, then
+// application, then organization — the first exceeded dimension blocks.
+func QuotaMiddleware(getter QuotaGetter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if getter == nil {
@@ -24,29 +44,44 @@ func QuotaMiddleware(getter OrgBudgetGetter) func(http.Handler) http.Handler {
 				return
 			}
 
-			monthlyBudget, softRatioPtr, currentSpend, err := getter(orgID)
-			if err != nil || monthlyBudget == nil || *monthlyBudget <= 0 {
+			keyID := APIKeyIDFromContext(r.Context())
+			appID := AppIDFromContext(r.Context())
+			snapshot, err := getter(r.Context(), keyID, appID, orgID)
+			if err != nil || snapshot == nil {
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			limit := *monthlyBudget
-			softRatio := 0.80
-			if softRatioPtr != nil && *softRatioPtr > 0 && *softRatioPtr < 1.0 {
-				softRatio = *softRatioPtr
+			softRatio := snapshot.SoftRatio
+			if softRatio <= 0 || softRatio >= 1 {
+				softRatio = 0.80
 			}
 
-			// Hard Limit (100% budget reached) -> Block request with 429
-			if currentSpend >= limit {
-				normalize.WriteError(w, r, http.StatusTooManyRequests, "rate_limit_error",
-					fmt.Sprintf("monthly budget quota of $%.2f exceeded (current spend: $%.2f)", limit, currentSpend),
-					"budget_exceeded")
-				return
+			levels := []struct {
+				name  string
+				level *QuotaLevel
+			}{
+				{"api_key", snapshot.Key},
+				{"application", snapshot.App},
+				{"organization", snapshot.Org},
 			}
 
-			// Soft Limit (e.g. 80% budget reached) -> Inject X-Budget-Warning header
-			if currentSpend >= limit*softRatio {
-				w.Header().Set("X-Budget-Warning", fmt.Sprintf("%.0f%% budget threshold reached ($%.2f / $%.2f)", softRatio*100, currentSpend, limit))
+			for _, item := range levels {
+				if item.level == nil || !item.level.Set || item.level.Budget <= 0 {
+					continue
+				}
+				if item.level.Spend >= item.level.Budget {
+					normalize.WriteError(w, r, http.StatusTooManyRequests, "rate_limit_error",
+						fmt.Sprintf("monthly budget quota of $%.2f exceeded at %s level (current spend: $%.2f)",
+							item.level.Budget, item.name, item.level.Spend),
+						"budget_exceeded")
+					return
+				}
+				if item.level.Spend >= item.level.Budget*softRatio {
+					w.Header().Set("X-Budget-Warning",
+						fmt.Sprintf("%.0f%% budget threshold reached at %s level ($%.2f / $%.2f)",
+							softRatio*100, item.name, item.level.Spend, item.level.Budget))
+				}
 			}
 
 			next.ServeHTTP(w, r)

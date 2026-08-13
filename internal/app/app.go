@@ -19,6 +19,7 @@ import (
 
 	"github.com/betta-labs/bettagate/internal/cache"
 	"github.com/betta-labs/bettagate/internal/config"
+	domainAudit "github.com/betta-labs/bettagate/internal/domain/audit"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
 	gwHandler "github.com/betta-labs/bettagate/internal/gateway/handler"
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
@@ -90,9 +91,11 @@ func New(cfg *config.Config) (*App, error) {
 	var usageRepo *repoPostgres.UsageRepository
 	var modelRepo *repoPostgres.ModelRepository
 	var userRepo *repoPostgres.UserRepository
+	var applicationRepo *repoPostgres.ApplicationRepository
 	var guardrailRepo *repoPostgres.GuardrailRepository
 	var webhookRepo *repoPostgres.WebhookRepository
 	var budgetRepo *repoPostgres.BudgetRepository
+	var auditRepo *repoPostgres.AdminEventRepository
 
 	webhookDispatcher := webhook.NewAsyncDispatcher()
 
@@ -104,9 +107,11 @@ func New(cfg *config.Config) (*App, error) {
 		usageRepo = repoPostgres.NewUsageRepository(dbPool)
 		modelRepo = repoPostgres.NewModelRepository(dbPool)
 		userRepo = repoPostgres.NewUserRepository(dbPool)
+		applicationRepo = repoPostgres.NewApplicationRepository(dbPool)
 		guardrailRepo = repoPostgres.NewGuardrailRepository(dbPool)
 		webhookRepo = repoPostgres.NewWebhookRepository(dbPool)
 		budgetRepo = repoPostgres.NewBudgetRepository(dbPool)
+		auditRepo = repoPostgres.NewAdminEventRepository(dbPool)
 
 		eps, _ := webhookRepo.ListAll(context.Background())
 		for _, ep := range eps {
@@ -243,6 +248,47 @@ func New(cfg *config.Config) (*App, error) {
 		budgetCacheMu.Unlock()
 	}
 
+	// --- Per-key / per-application budget caches (data-plane hot path) ---
+	keyBudgetCache := make(map[string]budgetCacheEntry)
+	var keyBudgetCacheMu sync.Mutex
+	loadKeyBudget := func(keyID string) (float64, bool) {
+		if apikeyRepo == nil || keyID == "" {
+			return 0, false
+		}
+		keyBudgetCacheMu.Lock()
+		defer keyBudgetCacheMu.Unlock()
+		if e, ok := keyBudgetCache[keyID]; ok && time.Since(e.cachedAt) < budgetCacheTTL {
+			return e.budget, true
+		}
+		k, err := apikeyRepo.GetByID(context.Background(), keyID)
+		if err != nil || k == nil || k.MonthlyBudgetUSD == nil {
+			return 0, false
+		}
+		e := budgetCacheEntry{budget: *k.MonthlyBudgetUSD, cachedAt: time.Now()}
+		keyBudgetCache[keyID] = e
+		return e.budget, true
+	}
+
+	appBudgetCache := make(map[string]budgetCacheEntry)
+	var appBudgetCacheMu sync.Mutex
+	loadAppBudget := func(appID string) (float64, bool) {
+		if applicationRepo == nil || appID == "" {
+			return 0, false
+		}
+		appBudgetCacheMu.Lock()
+		defer appBudgetCacheMu.Unlock()
+		if e, ok := appBudgetCache[appID]; ok && time.Since(e.cachedAt) < budgetCacheTTL {
+			return e.budget, true
+		}
+		a, err := applicationRepo.GetByID(context.Background(), appID)
+		if err != nil || a == nil || a.MonthlyBudgetUSD == nil {
+			return 0, false
+		}
+		e := budgetCacheEntry{budget: *a.MonthlyBudgetUSD, cachedAt: time.Now()}
+		appBudgetCache[appID] = e
+		return e.budget, true
+	}
+
 	// --- Data Pipeline ---
 	dataPipeline := pipeline.NewDataPipeline(nil, resolver, providerLookup, metrics, usageChan, circuitBreakers, priceLookup)
 
@@ -355,23 +401,52 @@ func New(cfg *config.Config) (*App, error) {
 		}
 	}
 
-	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(orgID string) (*float64, *float64, float64, error) {
-		monthlyBudget, softRatio, ok := loadBudget(orgID)
-		if !ok {
-			return nil, nil, 0, nil
-		}
-		if usageRepo == nil {
-			return monthlyBudget, softRatio, 0, nil
-		}
+	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(ctx context.Context, keyID, appID, orgID string) (*gwMiddleware.QuotaSnapshot, error) {
 		now := time.Now()
 		startOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		endOfMonth := startOfMonth.AddDate(0, 1, 0).Add(-time.Nanosecond)
 
-		summary, err := usageRepo.GetSummary(context.Background(), orgID, startOfMonth, endOfMonth)
-		if err != nil || summary == nil {
-			return monthlyBudget, softRatio, 0, nil
+		snap := &gwMiddleware.QuotaSnapshot{}
+
+		if keyID != "" {
+			if budget, ok := loadKeyBudget(keyID); ok && budget > 0 {
+				level := &gwMiddleware.QuotaLevel{Budget: budget, Set: true}
+				if usageRepo != nil {
+					if s, err := usageRepo.GetKeySummary(ctx, keyID, startOfMonth, endOfMonth); err == nil && s != nil {
+						level.Spend = s.TotalCost
+					}
+				}
+				snap.Key = level
+			}
 		}
-		return monthlyBudget, softRatio, summary.TotalCost, nil
+
+		if appID != "" {
+			if budget, ok := loadAppBudget(appID); ok && budget > 0 {
+				level := &gwMiddleware.QuotaLevel{Budget: budget, Set: true}
+				if usageRepo != nil {
+					if s, err := usageRepo.GetAppSummary(ctx, appID, startOfMonth, endOfMonth); err == nil && s != nil {
+						level.Spend = s.TotalCost
+					}
+				}
+				snap.App = level
+			}
+		}
+
+		if monthlyBudget, softRatio, ok := loadBudget(orgID); ok {
+			level := &gwMiddleware.QuotaLevel{Budget: *monthlyBudget, Set: true}
+			if usageRepo != nil {
+				if s, err := usageRepo.GetSummary(ctx, orgID, startOfMonth, endOfMonth); err == nil && s != nil {
+					level.Spend = s.TotalCost
+				}
+			}
+			snap.Org = level
+			snap.SoftRatio = *softRatio
+		}
+
+		if snap.Key == nil && snap.App == nil && snap.Org == nil {
+			return nil, nil
+		}
+		return snap, nil
 	})
 
 	// --- Data Plane Router (:8080) ---
@@ -462,11 +537,19 @@ func New(cfg *config.Config) (*App, error) {
 		MasterSecret: cfg.Security.MasterSecret,
 		AdminToken:   adminToken,
 		DevBypass:    devBypass,
-		OrgLookup: func(ctx context.Context, userID string) ([]string, error) {
+		OrgLookup: func(ctx context.Context, userID string) ([]gwMiddleware.OrgMembership, error) {
 			if userRepo == nil {
 				return nil, nil
 			}
-			return userRepo.ListOrgIDs(ctx, userID)
+			members, err := userRepo.ListOrgMemberships(ctx, userID)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]gwMiddleware.OrgMembership, 0, len(members))
+			for _, m := range members {
+				out = append(out, gwMiddleware.OrgMembership{OrgID: m.OrgID, Role: m.Role})
+			}
+			return out, nil
 		},
 	})
 
@@ -485,7 +568,7 @@ func New(cfg *config.Config) (*App, error) {
 			usageH := serverHandler.NewUsageHandler(usageRepo)
 			modelH := serverHandler.NewModelHandler(modelRepo)
 			orgH := serverHandler.NewOrganizationHandler(repoPostgres.NewOrganizationRepository(dbPool))
-			appH := serverHandler.NewApplicationHandler(repoPostgres.NewApplicationRepository(dbPool))
+			appH := serverHandler.NewApplicationHandler(applicationRepo)
 			memberH := serverHandler.NewMemberHandler(userRepo, func(ctx context.Context, userID, orgID string) (bool, error) {
 				if userRepo == nil {
 					return false, nil
@@ -496,11 +579,30 @@ func New(cfg *config.Config) (*App, error) {
 			guardrailH := serverHandler.NewGuardrailHandler(guardrailRepo, dataPipeline.GuardEngine())
 			webhookH := serverHandler.NewWebhookHandler(webhookRepo, webhookDispatcher)
 			budgetH := serverHandler.NewBudgetHandler(budgetRepo, invalidateBudgetCache)
+			auditH := serverHandler.NewAuditHandler(auditRepo)
 
 			// Protected management routes.
 			r.Group(func(r chi.Router) {
 				r.Use(adminAuth)
 				r.Use(gwMiddleware.RequireAdminMutation)
+				r.Use(gwMiddleware.AuditMiddleware(func(ctx context.Context, evt *gwMiddleware.AuditEvent) {
+					if auditRepo == nil {
+						return
+					}
+					go func() {
+						c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						_ = auditRepo.Insert(c, &domainAudit.AdminEvent{
+							ActorUserID:  evt.ActorUserID,
+							ActorRole:    evt.ActorRole,
+							Action:       evt.Action,
+							ResourceType: evt.ResourceType,
+							ResourceID:   evt.ResourceID,
+							Detail:       evt.Detail,
+							CreatedAt:    time.Now(),
+						})
+					}()
+				}))
 
 				r.Get("/organizations", orgH.List)
 				r.Get("/organizations/{id}", orgH.GetByID)
@@ -526,6 +628,7 @@ func New(cfg *config.Config) (*App, error) {
 
 				r.Post("/api-keys", apikeyH.Create)
 				r.Get("/api-keys", apikeyH.List)
+				r.Put("/api-keys/{id}", apikeyH.Update)
 				r.Delete("/api-keys", apikeyH.Revoke)
 				r.Post("/api-keys/revoke", apikeyH.Revoke)
 
@@ -554,6 +657,8 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/budgets", budgetH.Get)
 				r.Put("/budgets", budgetH.Upsert)
 				r.Delete("/budgets", budgetH.Delete)
+
+				r.Get("/audit/events", auditH.List)
 			})
 		}
 	})
