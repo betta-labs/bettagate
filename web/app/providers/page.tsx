@@ -67,6 +67,18 @@ export default function ProvidersPage() {
             setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1");
         else if (selectedType === "volcengine")
             setBaseUrl("https://ark.cn-beijing.volces.com/api/v3");
+        else if (selectedType === "mistral")
+            setBaseUrl("https://api.mistral.ai/v1");
+        else if (selectedType === "cohere")
+            setBaseUrl("https://api.cohere.com/compatibility/v1");
+        else if (selectedType === "ollama")
+            setBaseUrl("http://localhost:11434/v1");
+        else if (selectedType === "yi")
+            setBaseUrl("https://api.01.ai/v1");
+        else if (selectedType === "baichuan")
+            setBaseUrl("https://api.baichuan-ai.com/v1");
+        else if (selectedType === "hunyuan")
+            setBaseUrl("https://api.hunyuan.cloud.tencent.com/v1");
     };
 
     const handleCreate = async (e: React.FormEvent) => {
@@ -462,6 +474,18 @@ export default function ProvidersPage() {
                                     <option value="volcengine">
                                         火山引擎豆包
                                     </option>
+                                    <option value="mistral">
+                                        Mistral AI
+                                    </option>
+                                    <option value="cohere">
+                                        Cohere
+                                    </option>
+                                    <option value="ollama">
+                                        Ollama (Local)
+                                    </option>
+                                    <option value="yi">零一万物 Yi</option>
+                                    <option value="baichuan">百川 Baichuan</option>
+                                    <option value="hunyuan">腾讯混元 Hunyuan</option>
                                 </select>
                             </div>
 

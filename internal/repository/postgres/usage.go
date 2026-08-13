@@ -229,6 +229,42 @@ func (r *UsageRepository) GetKeySummary(ctx context.Context, keyID string, from,
 	return summary, nil
 }
 
+// GetAppBreakdown returns per-application usage/cost rollups for an
+// organization within a time window, ordered by cost descending.
+func (r *UsageRepository) GetAppBreakdown(ctx context.Context, orgID string, from, to time.Time) ([]*domainUsage.UsageSummary, error) {
+	query := `
+		SELECT COALESCE(a.name, 'unknown'), u.application_id,
+		       COUNT(*),
+		       COALESCE(SUM(u.input_tokens), 0),
+		       COALESCE(SUM(u.output_tokens), 0),
+		       COALESCE(SUM(u.total_tokens), 0),
+		       COALESCE(SUM(u.estimated_cost), 0.0)
+		FROM usage_events u
+		LEFT JOIN applications a ON a.id = u.application_id
+		WHERE u.organization_id = $1::uuid AND u.created_at >= $2 AND u.created_at <= $3
+		GROUP BY u.application_id, a.name
+		ORDER BY 7 DESC
+	`
+	rows, err := r.pool.Query(ctx, query, orgID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("usage: app breakdown failed: %w", err)
+	}
+	defer rows.Close()
+
+	var summaries []*domainUsage.UsageSummary
+	for rows.Next() {
+		s := &domainUsage.UsageSummary{OrgID: orgID, PeriodStart: from, PeriodEnd: to}
+		if err := rows.Scan(
+			&s.AppName, &s.AppID,
+			&s.TotalRequests, &s.TotalPromptTokens, &s.TotalCompletionTokens, &s.TotalTokens, &s.TotalCost,
+		); err != nil {
+			return nil, fmt.Errorf("usage: scan app breakdown failed: %w", err)
+		}
+		summaries = append(summaries, s)
+	}
+	return summaries, nil
+}
+
 func (r *UsageRepository) ListEvents(ctx context.Context, limit int) ([]*domainUsage.UsageEvent, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50

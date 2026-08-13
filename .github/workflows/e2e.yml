@@ -1,0 +1,26 @@
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start BettaGate stack
+        run: docker compose up -d --build
+      - name: Wait for gateway health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8081/healthz; then exit 0; fi
+            sleep 2
+          done
+          echo "gateway did not become healthy"; exit 1
+      - name: Run backend tests (incl. E2E)
+        run: go test ./...
+      - name: Shutdown
+        if: always()
+        run: docker compose down -v

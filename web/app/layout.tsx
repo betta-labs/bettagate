@@ -5,6 +5,8 @@ import Link from 'next/link';
 import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
+  Building2,
+  LayoutGrid,
   Server,
   KeyRound,
   GitFork,
@@ -22,6 +24,8 @@ import { api, User as UserType } from '../lib/api';
 
 const navItems = [
   { name: 'Overview', href: '/', icon: LayoutDashboard },
+  { name: 'Organizations', href: '/organizations', icon: Building2 },
+  { name: 'Applications', href: '/applications', icon: LayoutGrid },
   { name: 'Providers', href: '/providers', icon: Server },
   { name: 'API Keys', href: '/api-keys', icon: KeyRound },
   { name: 'Routing Rules', href: '/routing', icon: GitFork },

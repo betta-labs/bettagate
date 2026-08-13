@@ -11,7 +11,26 @@ export interface Provider {
   id: string;
   organization_id: string;
   name: string;
-  type: 'openai' | 'anthropic' | 'gemini' | 'openai-compatible';
+  type:
+    | 'openai'
+    | 'anthropic'
+    | 'gemini'
+    | 'openai-compatible'
+    | 'deepseek'
+    | 'kimi'
+    | 'zhipu'
+    | 'qwen'
+    | 'azure'
+    | 'bedrock'
+    | 'qianfan'
+    | 'bailian'
+    | 'volcengine'
+    | 'mistral'
+    | 'cohere'
+    | 'ollama'
+    | 'yi'
+    | 'baichuan'
+    | 'hunyuan';
   base_url: string;
   status: 'active' | 'disabled' | 'unhealthy';
   created_at: string;
@@ -161,7 +180,13 @@ export interface Application {
   type?: string;
   description?: string;
   status: 'active' | 'disabled';
+  monthly_budget_usd?: number;
   created_at: string;
+}
+
+export interface AppUsageSummary extends UsageSummary {
+  app_name?: string;
+  application_id?: string;
 }
 
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
@@ -219,9 +244,16 @@ export const api = {
 
   // Organizations & Applications
   getOrganizations: () => request<{ data: Organization[] }>('/organizations').then(r => r.data || []),
+  createOrganization: (o: { name: string; slug: string }) =>
+    request<Organization>('/organizations', { method: 'POST', body: JSON.stringify(o) }),
+  deleteOrganization: (id: string) => request<{ status: string }>(`/organizations/${id}`, { method: 'DELETE' }),
   getApplications: () => request<{ data: Application[] }>('/applications').then(r => r.data || []),
+  createApplication: (a: { name: string; type?: string; description?: string; monthly_budget_usd?: number }) =>
+    request<Application>('/applications', { method: 'POST', body: JSON.stringify(a) }),
+  deleteApplication: (id: string) => request<{ status: string }>(`/applications/${id}`, { method: 'DELETE' }),
 
   // Usage & Logs
   getUsageSummary: () => request<UsageSummary>('/usage/summary?organization_id=*'),
+  getAppUsageBreakdown: () => request<{ data: AppUsageSummary[] }>('/usage/apps?organization_id=*').then(r => r.data || []),
   getRequestLogs: (limit = 50) => request<{ data: UsageEvent[] }>(`/usage/requests?limit=${limit}`).then(r => r.data || []),
 };

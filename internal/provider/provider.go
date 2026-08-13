@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"io"
 
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 )
@@ -24,6 +25,12 @@ const (
 	ProviderTypeQianfan    ProviderType = "qianfan"
 	ProviderTypeBailian    ProviderType = "bailian"
 	ProviderTypeVolcengine ProviderType = "volcengine"
+	ProviderTypeMistral    ProviderType = "mistral"
+	ProviderTypeCohere     ProviderType = "cohere"
+	ProviderTypeOllama     ProviderType = "ollama"
+	ProviderTypeYi         ProviderType = "yi"
+	ProviderTypeBaichuan   ProviderType = "baichuan"
+	ProviderTypeHunyuan    ProviderType = "hunyuan"
 )
 
 type Usage struct {
@@ -148,16 +155,92 @@ type EmbeddingResponse struct {
 }
 
 type AudioTranscriptionRequest struct {
-	Model       string   `json:"model"`
-	FileBytes   []byte   `json:"-"`
-	FileName    string   `json:"-"`
-	Language    string   `json:"language,omitempty"`
-	Prompt      string   `json:"prompt,omitempty"`
-	Temperature *float64 `json:"temperature,omitempty"`
+	Model         string   `json:"model"`
+	UpstreamModel string   `json:"-"`
+	FileBytes     []byte   `json:"-"`
+	FileName      string   `json:"-"`
+	Language      string   `json:"language,omitempty"`
+	Prompt        string   `json:"prompt,omitempty"`
+	Temperature   *float64 `json:"temperature,omitempty"`
 }
 
 type AudioTranscriptionResponse struct {
 	Text string `json:"text"`
+}
+
+// --- Optional media capabilities (implemented by capable adapters only) ---
+
+type ImageGenerationRequest struct {
+	Model          string `json:"model"`
+	UpstreamModel  string `json:"-"`
+	Prompt         string `json:"prompt"`
+	Size           string `json:"size,omitempty"`
+	Quality        string `json:"quality,omitempty"`
+	N              int    `json:"n,omitempty"`
+	ResponseFormat string `json:"response_format,omitempty"`
+}
+
+type ImageData struct {
+	URL     string `json:"url,omitempty"`
+	B64JSON string `json:"b64_json,omitempty"`
+}
+
+type ImageGenerationResponse struct {
+	Created int64       `json:"created"`
+	Data    []ImageData `json:"data"`
+}
+
+type SpeechRequest struct {
+	Model          string   `json:"model"`
+	UpstreamModel  string   `json:"-"`
+	Input          string   `json:"input"`
+	Voice          string   `json:"voice"`
+	ResponseFormat string   `json:"response_format,omitempty"`
+	Speed          *float64 `json:"speed,omitempty"`
+}
+
+type SpeechResponse struct {
+	Audio       []byte
+	ContentType string
+}
+
+type ImageProvider interface {
+	Provider
+	ImageGeneration(ctx context.Context, req *ImageGenerationRequest) (*ImageGenerationResponse, error)
+}
+
+type AudioProvider interface {
+	Provider
+	Speech(ctx context.Context, req *SpeechRequest) (*SpeechResponse, error)
+	Transcription(ctx context.Context, req *AudioTranscriptionRequest) (*AudioTranscriptionResponse, error)
+}
+
+// RawRequest is a native (non-OpenAI) protocol body proxied transparently.
+type RawRequest struct {
+	Model         string
+	UpstreamModel string
+	Body          []byte
+}
+
+// RawResponse is an upstream raw response (JSON or SSE stream) for passthrough.
+type RawResponse struct {
+	Body        io.ReadCloser
+	ContentType string
+	StatusCode  int
+}
+
+// RawMessagesProvider proxies native Anthropic Messages API calls
+// (/v1/messages and /v1/messages/count_tokens) without schema translation.
+type RawMessagesProvider interface {
+	Provider
+	RawMessages(ctx context.Context, req *RawRequest, path string) (*RawResponse, error)
+}
+
+// RawResponsesProvider proxies native OpenAI Responses API calls
+// (/v1/responses) without schema translation.
+type RawResponsesProvider interface {
+	Provider
+	RawResponses(ctx context.Context, req *RawRequest) (*RawResponse, error)
 }
 
 type Provider interface {

@@ -20,6 +20,12 @@ const (
 	ProviderQianfan    ProviderType = "qianfan"
 	ProviderBailian    ProviderType = "bailian"
 	ProviderVolcengine ProviderType = "volcengine"
+	ProviderMistral    ProviderType = "mistral"
+	ProviderCohere     ProviderType = "cohere"
+	ProviderOllama     ProviderType = "ollama"
+	ProviderYi         ProviderType = "yi"
+	ProviderBaichuan   ProviderType = "baichuan"
+	ProviderHunyuan    ProviderType = "hunyuan"
 )
 
 type Provider struct {

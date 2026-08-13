@@ -31,7 +31,7 @@ func init() {
 
 	provider.RegisterConstructor(provider.ProviderTypeCompatible,
 		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return openai.NewClient(id, name, baseURL, apiKey, httpClient)
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeCompatible, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeAnthropic,
@@ -54,7 +54,7 @@ func init() {
 			if baseURL == "" {
 				baseURL = "https://api.moonshot.cn/v1"
 			}
-			return openai.NewClient(id, name, baseURL, apiKey, httpClient)
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeKimi, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeZhipu,
@@ -62,7 +62,7 @@ func init() {
 			if baseURL == "" {
 				baseURL = "https://open.bigmodel.cn/api/paas/v4/"
 			}
-			return openai.NewClient(id, name, baseURL, apiKey, httpClient)
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeZhipu, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeQwen,
@@ -70,7 +70,7 @@ func init() {
 			if baseURL == "" {
 				baseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 			}
-			return openai.NewClient(id, name, baseURL, apiKey, httpClient)
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeQwen, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeAzure,
@@ -96,5 +96,54 @@ func init() {
 	provider.RegisterConstructor(provider.ProviderTypeVolcengine,
 		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
 			return volcengine.NewClient(id, name, baseURL, apiKey)
+		})
+
+	// --- OpenAI-compatible international & domestic (P1 expansion) ---
+	provider.RegisterConstructor(provider.ProviderTypeMistral,
+		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
+			if baseURL == "" {
+				baseURL = "https://api.mistral.ai/v1"
+			}
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeMistral, httpClient)
+		})
+
+	provider.RegisterConstructor(provider.ProviderTypeCohere,
+		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
+			if baseURL == "" {
+				baseURL = "https://api.cohere.com/compatibility/v1"
+			}
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeCohere, httpClient)
+		})
+
+	provider.RegisterConstructor(provider.ProviderTypeOllama,
+		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
+			if baseURL == "" {
+				baseURL = "http://localhost:11434/v1"
+			}
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeOllama, httpClient)
+		})
+
+	provider.RegisterConstructor(provider.ProviderTypeYi,
+		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
+			if baseURL == "" {
+				baseURL = "https://api.01.ai/v1"
+			}
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeYi, httpClient)
+		})
+
+	provider.RegisterConstructor(provider.ProviderTypeBaichuan,
+		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
+			if baseURL == "" {
+				baseURL = "https://api.baichuan-ai.com/v1"
+			}
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeBaichuan, httpClient)
+		})
+
+	provider.RegisterConstructor(provider.ProviderTypeHunyuan,
+		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
+			if baseURL == "" {
+				baseURL = "https://api.hunyuan.cloud.tencent.com/v1"
+			}
+			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeHunyuan, httpClient)
 		})
 }

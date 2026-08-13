@@ -54,6 +54,23 @@ func (c *Client) Type() provider.ProviderType {
 	return provider.ProviderTypeOpenAI
 }
 
+// typedClient wraps Client so OpenAI-compatible adapters report their
+// registered provider type (mistral, cohere, ollama, ...) instead of "openai",
+// keeping routing, audit and UI attribution accurate.
+type typedClient struct {
+	*Client
+	providerType provider.ProviderType
+}
+
+func (c *typedClient) Type() provider.ProviderType { return c.providerType }
+
+func NewTypedClient(id, name, baseURL, apiKey string, typ provider.ProviderType, httpClient *http.Client) provider.Provider {
+	return &typedClient{
+		Client:       NewClient(id, name, baseURL, apiKey, httpClient),
+		providerType: typ,
+	}
+}
+
 func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {
 	bodyBytes, err := c.transformer.TransformRequest(req)
 	if err != nil {

@@ -27,6 +27,7 @@ type UsageEvent struct {
 type UsageSummary struct {
 	OrgID                 string    `json:"organization_id"`
 	AppID                 *string   `json:"application_id,omitempty"`
+	AppName               string    `json:"app_name,omitempty"`
 	PeriodStart           time.Time `json:"period_start"`
 	PeriodEnd             time.Time `json:"period_end"`
 	TotalRequests         int64     `json:"total_requests"`

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 )
@@ -88,4 +89,44 @@ func (h *UsageHandler) GetEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": events})
+}
+
+func (h *UsageHandler) GetAppBreakdown(w http.ResponseWriter, r *http.Request) {
+	orgID := r.URL.Query().Get("organization_id")
+	if orgID == "" || orgID == "*" {
+		orgID = defaultOrgID
+	}
+	if !gwMiddleware.OrgAllowed(r.Context(), orgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have access to this organization", "forbidden")
+		return
+	}
+	if h.repo == nil {
+		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainUsage.UsageSummary{}})
+		return
+	}
+
+	now := time.Now()
+	from := now.AddDate(0, 0, -30)
+	to := now
+	if v := r.URL.Query().Get("from"); v != "" {
+		if parsed, err := time.Parse(time.RFC3339, v); err == nil {
+			from = parsed
+		}
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		if parsed, err := time.Parse(time.RFC3339, v); err == nil {
+			to = parsed
+		}
+	}
+
+	rows, err := h.repo.GetAppBreakdown(r.Context(), orgID, from, to)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+		return
+	}
+	if rows == nil {
+		rows = []*domainUsage.UsageSummary{}
+	}
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": rows})
 }

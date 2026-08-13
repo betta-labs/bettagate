@@ -1,23 +1,26 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { api, UsageSummary, UsageEvent } from '../../lib/api';
+import { api, UsageSummary, UsageEvent, AppUsageSummary } from '../../lib/api';
 import { BarChart3, Clock, KeyRound, ShieldCheck, Activity, RefreshCw } from 'lucide-react';
 
 export default function UsagePage() {
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [logs, setLogs] = useState<UsageEvent[]>([]);
+  const [appBreakdown, setAppBreakdown] = useState<AppUsageSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [sumRes, logsRes] = await Promise.all([
+      const [sumRes, logsRes, appRes] = await Promise.all([
         api.getUsageSummary().catch(() => null),
         api.getRequestLogs(50).catch(() => []),
+        api.getAppUsageBreakdown().catch(() => []),
       ]);
       setSummary(sumRes);
       setLogs(logsRes);
+      setAppBreakdown(appRes);
     } catch (err) {
       console.error(err);
     } finally {
@@ -71,6 +74,39 @@ export default function UsagePage() {
             ${(summary?.total_cost || 0).toFixed(4)}
           </h2>
         </div>
+      </div>
+
+      {/* Cost by Application */}
+      <div className="glass-card" style={{ padding: 0, overflow: 'hidden', marginBottom: '1.5rem' }}>
+        <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border)' }}>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Cost by Application (30d)</h3>
+        </div>
+        {appBreakdown.length === 0 ? (
+          <p style={{ color: 'var(--text-dim)', padding: '2rem', textAlign: 'center' }}>
+            No app attribution yet — bind API keys to applications to see per-app costs.
+          </p>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Application</th>
+                <th>Requests</th>
+                <th>Tokens</th>
+                <th>Cost (USD)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {appBreakdown.map((a, i) => (
+                <tr key={a.application_id || i}>
+                  <td style={{ fontWeight: 600 }}>{a.app_name || 'unknown'}</td>
+                  <td style={{ color: 'var(--text-muted)' }}>{a.total_requests.toLocaleString()}</td>
+                  <td style={{ color: 'var(--text-muted)' }}>{a.total_tokens.toLocaleString()}</td>
+                  <td style={{ color: '#fbbf24' }}>${a.total_cost.toFixed(4)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* Audit Log Table */}
