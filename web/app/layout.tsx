@@ -2,6 +2,7 @@
 
 import './globals.css';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
@@ -21,36 +22,40 @@ import {
   ExternalLink,
   LogOut,
   User,
+  Menu,
+  X,
 } from 'lucide-react';
 import { api, User as UserType } from '../lib/api';
 import { I18nProvider, LanguageSwitcher, useI18n } from '../lib/i18n';
+import { ToastProvider } from '../components/ui/Toast';
 
+// ─── Navigation Definition ────────────────────────────────────
 const navSections = [
   {
     titleKey: 'nav.section.workspace',
     items: [
-      { nameKey: 'nav.overview', href: '/', icon: LayoutDashboard },
-      { nameKey: 'nav.applications', href: '/applications', icon: LayoutGrid },
-      { nameKey: 'nav.projects', href: '/projects', icon: FolderKanban },
+      { nameKey: 'nav.overview',      href: '/',             icon: LayoutDashboard },
+      { nameKey: 'nav.applications',  href: '/applications', icon: LayoutGrid },
+      { nameKey: 'nav.projects',      href: '/projects',     icon: FolderKanban },
     ],
   },
   {
     titleKey: 'nav.section.resources',
     items: [
       { nameKey: 'nav.providers', href: '/providers', icon: Server },
-      { nameKey: 'nav.models', href: '/models', icon: Boxes },
-      { nameKey: 'nav.routing', href: '/routing', icon: GitFork },
+      { nameKey: 'nav.models',    href: '/models',    icon: Boxes },
+      { nameKey: 'nav.routing',   href: '/routing',   icon: GitFork },
     ],
   },
   {
     titleKey: 'nav.section.governance',
     items: [
-      { nameKey: 'nav.apiKeys', href: '/api-keys', icon: KeyRound },
-      { nameKey: 'nav.budgets', href: '/budgets', icon: Wallet },
-      { nameKey: 'nav.guardrails', href: '/guardrails', icon: ShieldAlert },
-      { nameKey: 'nav.webhooks', href: '/webhooks', icon: Bell },
-      { nameKey: 'nav.prompts', href: '/prompts', icon: FileText },
-      { nameKey: 'nav.usage', href: '/usage', icon: BarChart3 },
+      { nameKey: 'nav.apiKeys',     href: '/api-keys',    icon: KeyRound },
+      { nameKey: 'nav.budgets',     href: '/budgets',     icon: Wallet },
+      { nameKey: 'nav.guardrails',  href: '/guardrails',  icon: ShieldAlert },
+      { nameKey: 'nav.webhooks',    href: '/webhooks',    icon: Bell },
+      { nameKey: 'nav.prompts',     href: '/prompts',     icon: FileText },
+      { nameKey: 'nav.usage',       href: '/usage',       icon: BarChart3 },
     ],
   },
   {
@@ -61,193 +66,189 @@ const navSections = [
   },
 ];
 
+// ─── Shell ────────────────────────────────────────────────────
 function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
+  const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<UserType | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   useEffect(() => {
-    api
-      .getMe()
-      .then((u) => setCurrentUser(u))
-      .catch(() => setCurrentUser(null));
+    api.getMe().then(u => setCurrentUser(u)).catch(() => setCurrentUser(null));
   }, []);
 
+  // Close sidebar on route change (mobile)
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [pathname]);
+
   const handleLogout = async () => {
-    try {
-      await api.logout();
-    } catch {}
+    try { await api.logout(); } catch { /* noop */ }
     window.location.href = '/login';
   };
+
+  const isActive = (href: string) =>
+    href === '/' ? pathname === '/' : pathname.startsWith(href);
+
+  const SidebarContent = () => (
+    <>
+      {/* Logo: Paper & Ink style */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', padding: '0 0.25rem 1rem 0.25rem', borderBottom: '1px solid var(--border)', marginBottom: '0.25rem' }}>
+        <div style={{
+          width: '32px', height: '32px', borderRadius: 'var(--radius)', flexShrink: 0,
+          background: 'var(--primary)', color: 'var(--primary-foreground)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}>
+          <ShieldCheck style={{ width: '18px', height: '18px' }} />
+        </div>
+        <div>
+          <h1 style={{ fontSize: '0.98rem', fontWeight: 700, fontFamily: 'var(--font-display)', letterSpacing: '-0.02em', color: 'var(--foreground)', lineHeight: 1 }}>
+            BettaGate
+          </h1>
+          <p style={{ fontSize: '0.65rem', color: 'var(--muted-foreground)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+            Enterprise AI Gateway
+          </p>
+        </div>
+        {/* Close button — mobile only */}
+        <button
+          onClick={() => setSidebarOpen(false)}
+          className="hamburger-btn"
+          style={{ marginLeft: 'auto', display: 'none' }}
+          id="sidebar-close-btn"
+          aria-label="Close navigation"
+        >
+          <X style={{ width: '15px', height: '15px' }} />
+        </button>
+      </div>
+
+      {/* Nav Menu */}
+      <nav style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.85rem', paddingTop: '0.5rem' }}>
+        {navSections.map(sec => (
+          <div key={sec.titleKey}>
+            <p className="eyebrow" style={{ padding: '0 0.75rem 0.25rem' }}>
+              {t(sec.titleKey)}
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
+              {sec.items.map(item => {
+                const Icon = item.icon;
+                const active = isActive(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`nav-link${active ? ' active' : ''}`}
+                  >
+                    <Icon style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                    {t(item.nameKey)}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      {/* User Profile */}
+      <div style={{ marginTop: 'auto', paddingTop: '0.75rem', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+        {currentUser ? (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0.65rem', borderRadius: 'var(--radius)', background: 'var(--surface-sunken)', border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden' }}>
+              <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: 'var(--info-surface)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <User style={{ width: '12px', height: '12px', color: 'var(--accent)' }} />
+              </div>
+              <div style={{ overflow: 'hidden' }}>
+                <p style={{ fontWeight: 600, fontSize: '0.78rem', color: 'var(--foreground)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {currentUser.name || currentUser.email}
+                </p>
+                <span style={{ fontSize: '0.62rem', color: 'var(--success)', textTransform: 'uppercase', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                  {currentUser.role}
+                </span>
+              </div>
+            </div>
+            <button onClick={handleLogout} title="Logout" className="btn btn-ghost" style={{ padding: '0.2rem' }}>
+              <LogOut style={{ width: '13px', height: '13px', color: 'var(--danger)' }} />
+            </button>
+          </div>
+        ) : (
+          <Link href="/login" className="btn btn-secondary" style={{ fontSize: '0.78rem', justifyContent: 'center' }}>
+            {t('login.sso')}
+          </Link>
+        )}
+
+        {/* Gateway Status */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.4rem 0.65rem', borderRadius: 'var(--radius)', border: '1px solid var(--border)', background: 'var(--surface-sunken)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.72rem', color: 'var(--muted-foreground)', fontFamily: 'var(--font-mono)' }}>
+            <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--success)', flexShrink: 0 }} />
+            {t('layout.gatewayHealthy')}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <LanguageSwitcher />
+            <a href="http://localhost:8081/healthz" target="_blank" rel="noreferrer" style={{ color: 'var(--muted-foreground)', display: 'flex', alignItems: 'center' }}>
+              <ExternalLink style={{ width: '12px', height: '12px' }} />
+            </a>
+          </div>
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <html lang="en">
       <body>
         <div style={{ display: 'flex', minHeight: '100vh' }}>
-          {/* Sidebar */}
-          <aside
-            style={{
-              width: '260px',
-              backgroundColor: 'var(--bg-sidebar)',
-              borderRight: '1px solid var(--border)',
-              display: 'flex',
-              flexDirection: 'column',
-              padding: '1.5rem 1rem',
-              position: 'fixed',
-              top: 0,
-              bottom: 0,
-              left: 0,
-              zIndex: 50,
-            }}
-          >
-            {/* Logo */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0 0.5rem 1.5rem 0.5rem', borderBottom: '1px solid var(--border)' }}>
-              <div
-                style={{
-                  width: '36px',
-                  height: '36px',
-                  borderRadius: '10px',
-                  background: 'linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  boxShadow: '0 4px 12px rgba(59, 130, 246, 0.4)',
-                }}
-              >
-                <ShieldCheck style={{ width: '22px', height: '22px', color: '#fff' }} />
-              </div>
-              <div>
-                <h1 style={{ fontSize: '1.1rem', fontWeight: 700, letterSpacing: '-0.02em', background: 'linear-gradient(135deg, #ffffff 0%, #9ca3af 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-                  BettaGate
-                </h1>
-                <p style={{ fontSize: '0.7rem', color: 'var(--text-dim)', marginTop: '-2px' }}>v0.1 Enterprise AI Core</p>
-              </div>
-            </div>
-
-            {/* Nav Menu Grouped */}
-            <nav style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem', marginTop: '1.25rem', flex: 1, overflowY: 'auto' }}>
-              {navSections.map((sec) => (
-                <div key={sec.titleKey}>
-                  <p style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim)', padding: '0 0.85rem 0.35rem 0.85rem' }}>
-                    {t(sec.titleKey)}
-                  </p>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                    {sec.items.map((item) => {
-                      const Icon = item.icon;
-                      return (
-                        <Link
-                          key={item.href}
-                          href={item.href}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.75rem',
-                            padding: '0.55rem 0.85rem',
-                            borderRadius: '8px',
-                            color: 'var(--text-muted)',
-                            textDecoration: 'none',
-                            fontSize: '0.85rem',
-                            fontWeight: 500,
-                            transition: 'all 0.15s ease',
-                          }}
-                          className="nav-link"
-                        >
-                          <Icon style={{ width: '16px', height: '16px' }} />
-                          {t(item.nameKey)}
-                        </Link>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </nav>
-
-            {/* SSO User Profile Card */}
-            {currentUser ? (
-              <div
-                className="glass"
-                style={{
-                  padding: '0.75rem',
-                  borderRadius: '8px',
-                  fontSize: '0.75rem',
-                  color: 'var(--text-muted)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '0.75rem',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', overflow: 'hidden' }}>
-                  <div style={{ padding: '0.35rem', borderRadius: '50%', background: 'rgba(59, 130, 246, 0.2)', color: '#60a5fa' }}>
-                    <User style={{ width: '14px', height: '14px' }} />
-                  </div>
-                  <div style={{ overflow: 'hidden' }}>
-                    <p style={{ fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>{currentUser.name || currentUser.email}</p>
-                    <span style={{ fontSize: '0.65rem', color: '#34d399', textTransform: 'uppercase' }}>{currentUser.role}</span>
-                  </div>
-                </div>
-                <button
-                  onClick={handleLogout}
-                  style={{ background: 'none', border: 'none', color: '#fb7185', cursor: 'pointer', padding: '0.2rem' }}
-                  title="Logout Session"
-                >
-                  <LogOut style={{ width: '15px', height: '15px' }} />
-                </button>
-              </div>
-            ) : (
-              <div style={{ marginBottom: '0.75rem' }}>
-                <Link
-                  href="/login"
-                  className="btn btn-secondary"
-                  style={{ width: '100%', padding: '0.45rem', fontSize: '0.75rem', justifyContent: 'center' }}
-                >
-                  {t('login.sso')}
-                </Link>
-              </div>
-            )}
-
-            {/* Footer status */}
+          {/* Mobile backdrop */}
+          {sidebarOpen && (
             <div
-              className="glass"
-              style={{
-                padding: '0.85rem',
-                borderRadius: '8px',
-                fontSize: '0.75rem',
-                color: 'var(--text-muted)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10b981', boxShadow: '0 0 8px #10b981' }} />
-                <span>{t('layout.gatewayHealthy')}</span>
-              </div>
-              <LanguageSwitcher />
-              <a
-                href="http://localhost:8081/healthz"
-                target="_blank"
-                rel="noreferrer"
-                style={{ color: 'var(--text-dim)', display: 'flex', alignItems: 'center' }}
-              >
-                <ExternalLink style={{ width: '14px', height: '14px' }} />
-              </a>
-            </div>
+              className="sidebar-backdrop"
+              onClick={() => setSidebarOpen(false)}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Sidebar */}
+          <aside className={`sidebar${sidebarOpen ? ' sidebar-open' : ''}`} aria-label="Navigation">
+            <SidebarContent />
           </aside>
 
-          {/* Main Content Area */}
-          <main style={{ marginLeft: '260px', flex: 1, padding: '2rem 2.5rem' }}>
-            {children}
-          </main>
+          {/* Main wrapper */}
+          <div className="main-wrapper">
+            {/* Mobile top header */}
+            <header className="mobile-header" role="banner">
+              <button
+                onClick={() => setSidebarOpen(true)}
+                className="hamburger-btn"
+                aria-label="Open navigation"
+                aria-expanded={sidebarOpen}
+              >
+                <Menu style={{ width: '17px', height: '17px' }} />
+              </button>
+              <div className="mobile-logo">
+                <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius)', background: 'var(--primary)', color: 'var(--primary-foreground)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <ShieldCheck style={{ width: '14px', height: '14px' }} />
+                </div>
+                BettaGate
+              </div>
+              <div style={{ width: '32px' }} />
+            </header>
+
+            {/* Page content */}
+            <main className="main-content" id="main-content">
+              {children}
+            </main>
+          </div>
         </div>
       </body>
     </html>
   );
 }
 
+// ─── Root Layout ──────────────────────────────────────────────
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <I18nProvider>
-      <Shell>{children}</Shell>
+      <ToastProvider>
+        <Shell>{children}</Shell>
+      </ToastProvider>
     </I18nProvider>
   );
 }

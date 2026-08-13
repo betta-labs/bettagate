@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Wallet, Save, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { api, Budget, UsageSummary } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
+import { useToast } from '../../components/ui';
 
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -15,12 +16,10 @@ export default function BudgetsPage() {
   const [softRatio, setSoftRatio] = useState('0.8');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const toast = useToast();
 
   const loadData = async () => {
     setLoading(true);
-    setError(null);
     try {
       const [budgetRes, sumRes] = await Promise.all([
         api.getBudget(DEFAULT_ORG_ID).catch(() => null),
@@ -34,7 +33,7 @@ export default function BudgetsPage() {
         setSoftRatio(String(b.soft_ratio));
       }
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
@@ -47,41 +46,36 @@ export default function BudgetsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setError(null);
-    setNotice(null);
     const monthly = parseFloat(limit);
     const ratio = parseFloat(softRatio);
     if (!isFinite(monthly) || monthly <= 0) {
-      setError('Monthly budget must be a positive number');
+      toast.error('Monthly budget must be a positive number');
       setSaving(false);
       return;
     }
     if (!isFinite(ratio) || ratio <= 0 || ratio > 1) {
-      setError('Soft ratio must be between 0 and 1');
+      toast.error('Soft ratio must be between 0 and 1');
       setSaving(false);
       return;
     }
     try {
       const saved = await api.setBudget({ monthly_limit_usd: monthly, soft_ratio: ratio });
       setBudget(saved);
-      setNotice(`Budget saved: $${saved.monthly_limit_usd.toLocaleString()} / month (soft ${Math.round(saved.soft_ratio * 100)}%)`);
-      setTimeout(() => setNotice(null), 5000);
+      toast.success(`Budget saved: $${saved.monthly_limit_usd.toLocaleString()} / month (soft ${Math.round(saved.soft_ratio * 100)}%)`);
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message);
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async () => {
-    if (!confirm('Remove the monthly budget? Spend will no longer be blocked.')) return;
     try {
       await api.deleteBudget(DEFAULT_ORG_ID);
       setBudget(null);
-      setNotice('Budget removed');
-      setTimeout(() => setNotice(null), 4000);
+      toast.success('Budget removed');
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message || 'Delete failed');
     }
   };
 
@@ -95,64 +89,52 @@ export default function BudgetsPage() {
     <div>
       <header style={{ marginBottom: '2rem' }}>
         <h1 style={{ fontSize: '1.75rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <Wallet style={{ width: '24px', height: '24px', color: '#fbbf24' }} />
+          <Wallet style={{ width: '24px', height: '24px', color: 'var(--warning)' }} />
           {t('budgets.title')}
         </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+        <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
           {t('budgets.subtitle')}
         </p>
       </header>
 
-      {error && (
-        <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '1rem', borderRadius: '8px', color: '#fca5a5', marginBottom: '1.5rem' }}>
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: 'rgba(52, 211, 153, 0.1)', border: '1px solid rgba(52, 211, 153, 0.3)', padding: '0.85rem 1rem', borderRadius: '8px', color: '#34d399', marginBottom: '1.5rem' }}>
-          <CheckCircle2 style={{ width: '16px', height: '16px' }} />
-          {notice}
-        </div>
-      )}
-
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
         {/* Current status */}
-        <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>{t('budgets.currentSpend')}</p>
-          <h2 style={{ fontSize: '1.8rem', fontWeight: 700, marginTop: '0.35rem', color: overHard ? '#f87171' : overSoft ? '#fbbf24' : '#34d399' }}>
+        <div className="panel">
+          <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)', fontWeight: 500 }}>{t('budgets.currentSpend')}</p>
+          <h2 style={{ fontSize: '1.8rem', fontWeight: 700, marginTop: '0.35rem', color: overHard ? 'var(--danger)' : overSoft ? 'var(--warning)' : 'var(--success)' }}>
             ${spend.toFixed(4)}
           </h2>
           {limitVal ? (
             <>
-              <div style={{ height: '8px', borderRadius: '4px', background: 'rgba(255,255,255,0.08)', margin: '1rem 0 0.5rem', overflow: 'hidden' }}>
-                <div style={{ width: `${Math.min(pct, 100)}%`, height: '100%', borderRadius: '4px', background: overHard ? '#ef4444' : overSoft ? '#f59e0b' : '#10b981' }} />
+              <div style={{ height: '8px', borderRadius: '4px', background: 'var(--surface-sunken)', margin: '1rem 0 0.5rem', overflow: 'hidden' }}>
+                <div style={{ width: `${Math.min(pct, 100)}%`, height: '100%', borderRadius: '4px', background: overHard ? 'var(--danger)' : overSoft ? 'var(--warning)' : 'var(--success)' }} />
               </div>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)' }}>
                 {pct.toFixed(1)}% of ${limitVal.toLocaleString()} monthly limit
               </p>
             </>
           ) : (
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.75rem' }}>{t('budgets.noBudget')}</p>
+            <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)', marginTop: '0.75rem' }}>{t('budgets.noBudget')}</p>
           )}
         </div>
 
         {/* Config */}
-        <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500, marginBottom: '1rem' }}>{t('budgets.config')}</p>
+        <div className="panel">
+          <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)', fontWeight: 500, marginBottom: '1rem' }}>{t('budgets.config')}</p>
           <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>{t('budgets.monthlyLimit')}</label>
+              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--muted-foreground)', marginBottom: '0.35rem' }}>{t('budgets.monthlyLimit')}</label>
               <input
                 type="number"
                 min="0"
                 step="any"
                 value={limit}
                 onChange={(e) => setLimit(e.target.value)}
-                style={{ width: '100%', padding: '0.65rem 0.85rem', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                style={{ width: '100%', padding: '0.65rem 0.85rem', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--foreground)' }}
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>{t('budgets.softRatio')}</label>
+              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--muted-foreground)', marginBottom: '0.35rem' }}>{t('budgets.softRatio')}</label>
               <input
                 type="number"
                 min="0.01"
@@ -160,7 +142,7 @@ export default function BudgetsPage() {
                 step="0.01"
                 value={softRatio}
                 onChange={(e) => setSoftRatio(e.target.value)}
-                style={{ width: '100%', padding: '0.65rem 0.85rem', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg-card)', color: 'var(--text-primary)' }}
+                style={{ width: '100%', padding: '0.65rem 0.85rem', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--foreground)' }}
               />
             </div>
             <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -180,13 +162,13 @@ export default function BudgetsPage() {
       </div>
 
       {overSoft && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '1.5rem', padding: '0.85rem 1rem', borderRadius: '8px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', color: '#fbbf24', fontSize: '0.875rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '1.5rem', padding: '0.85rem 1rem', borderRadius: '8px', background: 'var(--warning-surface)', border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: '0.875rem' }}>
           <AlertTriangle style={{ width: '16px', height: '16px' }} />
           {overHard ? 'Hard limit reached — gateway blocks further requests for this organization.' : 'Soft threshold reached — clients receive an X-Budget-Warning header.'}
         </div>
       )}
 
-      <p style={{ color: 'var(--text-dim)', fontSize: '0.75rem', marginTop: '1.5rem' }}>
+      <p style={{ color: 'var(--muted-foreground)', fontSize: '0.75rem', marginTop: '1.5rem' }}>
         {loading ? t('common.loading') : `${t('budgets.org')}: ${DEFAULT_ORG_ID}`}
       </p>
     </div>

@@ -3,12 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import { Bell, Plus, Trash2, CheckCircle2, Send, Lock } from 'lucide-react';
 import { api, WebhookEndpoint } from '../../lib/api';
+import { useToast } from '../../components/ui';
 
 export default function WebhooksPage() {
   const [endpoints, setEndpoints] = useState<WebhookEndpoint[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<string | null>(null);
+  const toast = useToast();
 
   // Form State
   const [name, setName] = useState('');
@@ -20,7 +20,7 @@ export default function WebhooksPage() {
     api
       .getWebhooks()
       .then((res) => setEndpoints(res))
-      .catch((err) => setError(err.message))
+      .catch((err) => toast.error(err.message))
       .finally(() => setLoading(false));
   };
 
@@ -34,33 +34,32 @@ export default function WebhooksPage() {
 
     try {
       await api.createWebhook({ name, url, secret, events: ['*'] });
+      toast.success('Webhook created successfully');
       setName('');
       setUrl('');
       setSecret('');
       loadEndpoints();
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to delete this Webhook endpoint?')) return;
     try {
       await api.deleteWebhook(id);
+      toast.success('Deleted successfully');
       loadEndpoints();
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message || 'Delete failed');
     }
   };
 
   const handleTest = async (epUrl: string, epSecret?: string) => {
-    setTestResult(null);
     try {
       const res = await api.testWebhook({ url: epUrl, secret: epSecret });
-      setTestResult(`Test Event Dispatched to ${res.url}`);
-      setTimeout(() => setTestResult(null), 4000);
+      toast.success(`Test Event Dispatched to ${res.url}`);
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message);
     }
   };
 
@@ -68,31 +67,19 @@ export default function WebhooksPage() {
     <div>
       <header style={{ marginBottom: '2rem' }}>
         <h1 style={{ fontSize: '1.75rem', fontWeight: 700 }}>Webhook Notifications</h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+        <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
           Configure real-time Webhook endpoints for circuit breaker trips, budget alerts, and guardrail blocks.
         </p>
       </header>
 
-      {error && (
-        <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '1rem', borderRadius: '8px', color: '#fca5a5', marginBottom: '1.5rem' }}>
-          {error}
-        </div>
-      )}
-
-      {testResult && (
-        <div style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', padding: '1rem', borderRadius: '8px', color: '#34d399', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <CheckCircle2 style={{ width: '18px', height: '18px' }} /> {testResult}
-        </div>
-      )}
-
       {/* Create Webhook Endpoint Form */}
-      <div className="glass-card" style={{ marginBottom: '2rem' }}>
+      <div className="panel" style={{ marginBottom: '2rem' }}>
         <h2 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Plus style={{ width: '18px', height: '18px' }} /> Add Webhook Endpoint
         </h2>
         <form onSubmit={handleCreate} style={{ display: 'grid', gridTemplateColumns: '1fr 2fr 1fr', gap: '1rem' }}>
           <div>
-            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>Endpoint Name</label>
+            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--muted-foreground)', marginBottom: '0.25rem' }}>Endpoint Name</label>
             <input
               className="input-field"
               type="text"
@@ -104,7 +91,7 @@ export default function WebhooksPage() {
           </div>
 
           <div>
-            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>Payload Target URL</label>
+            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--muted-foreground)', marginBottom: '0.25rem' }}>Payload Target URL</label>
             <input
               className="input-field"
               type="url"
@@ -116,7 +103,7 @@ export default function WebhooksPage() {
           </div>
 
           <div>
-            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>HMAC Secret Key (Optional)</label>
+            <label style={{ display: 'block', fontSize: '0.75rem', color: 'var(--muted-foreground)', marginBottom: '0.25rem' }}>HMAC Secret Key (Optional)</label>
             <input
               className="input-field"
               type="password"
@@ -135,10 +122,10 @@ export default function WebhooksPage() {
       </div>
 
       {/* Endpoints Table */}
-      <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
+      <div className="panel" style={{ padding: 0, overflow: 'hidden' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
           <thead>
-            <tr style={{ backgroundColor: 'rgba(255, 255, 255, 0.02)', borderBottom: '1px solid var(--border)' }}>
+            <tr style={{ backgroundColor: 'var(--surface-sunken)', borderBottom: '1px solid var(--border)' }}>
               <th style={{ padding: '1rem' }}>Name</th>
               <th style={{ padding: '1rem' }}>Target URL</th>
               <th style={{ padding: '1rem' }}>Security</th>
@@ -150,13 +137,13 @@ export default function WebhooksPage() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-dim)' }}>
+                <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--muted-foreground)' }}>
                   Loading endpoints...
                 </td>
               </tr>
             ) : endpoints.length === 0 ? (
               <tr>
-                <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-dim)' }}>
+                <td colSpan={6} style={{ padding: '2rem', textAlign: 'center', color: 'var(--muted-foreground)' }}>
                   No Webhook endpoints registered yet.
                 </td>
               </tr>
@@ -164,21 +151,21 @@ export default function WebhooksPage() {
               endpoints.map((ep) => (
                 <tr key={ep.id} style={{ borderBottom: '1px solid var(--border)' }}>
                   <td style={{ padding: '1rem', fontWeight: 600 }}>{ep.name}</td>
-                  <td style={{ padding: '1rem', color: 'var(--text-muted)', fontFamily: 'monospace', fontSize: '0.8rem' }}>{ep.url}</td>
+                  <td style={{ padding: '1rem', color: 'var(--muted-foreground)', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>{ep.url}</td>
                   <td style={{ padding: '1rem' }}>
                     {ep.secret ? (
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: '#60a5fa', fontSize: '0.75rem' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', color: 'var(--accent)', fontSize: '0.75rem' }}>
                         <Lock style={{ width: '12px', height: '12px' }} /> HMAC Signed
                       </span>
                     ) : (
-                      <span style={{ color: 'var(--text-dim)', fontSize: '0.75rem' }}>Standard HTTP</span>
+                      <span style={{ color: 'var(--muted-foreground)', fontSize: '0.75rem' }}>Standard HTTP</span>
                     )}
                   </td>
-                  <td style={{ padding: '1rem', color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+                  <td style={{ padding: '1rem', color: 'var(--muted-foreground)', fontSize: '0.8rem' }}>
                     {ep.events.join(', ')}
                   </td>
                   <td style={{ padding: '1rem' }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: '#34d399', fontSize: '0.75rem' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: 'var(--success)', fontSize: '0.75rem' }}>
                       <CheckCircle2 style={{ width: '14px', height: '14px' }} /> Active
                     </span>
                   </td>
@@ -192,7 +179,7 @@ export default function WebhooksPage() {
                       >
                         <Send style={{ width: '12px', height: '12px' }} /> Test
                       </button>
-                      <button onClick={() => handleDelete(ep.id)} style={{ background: 'none', border: 'none', color: '#fb7185', cursor: 'pointer' }}>
+                      <button onClick={() => handleDelete(ep.id)} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer' }}>
                         <Trash2 style={{ width: '16px', height: '16px' }} />
                       </button>
                     </div>

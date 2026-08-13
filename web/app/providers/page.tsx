@@ -22,10 +22,12 @@ import {
     Modal,
     EmptyState,
     LoadingSpinner,
+    useToast,
 } from "../../components/ui";
 
 export default function ProvidersPage() {
     const { t } = useI18n();
+    const toast = useToast();
     const [providers, setProviders] = useState<Provider[]>([]);
     const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
     const [loading, setLoading] = useState(true);
@@ -41,7 +43,6 @@ export default function ProvidersPage() {
     const [status, setStatus] = useState("active");
     const [selectedModels, setSelectedModels] = useState<string[]>([]);
     const [metadataText, setMetadataText] = useState("");
-    const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
     const fetchProviders = async () => {
@@ -102,7 +103,6 @@ export default function ProvidersPage() {
         setApiKey("");
         setStatus("active");
         setMetadataText("");
-        setError("");
         updateModelsForType("openai");
         setShowModal(true);
     };
@@ -115,21 +115,19 @@ export default function ProvidersPage() {
         setApiKey("");
         setStatus(p.status);
         setMetadataText(p.metadata ? JSON.stringify(p.metadata, null, 2) : "");
-        setError("");
         setShowModal(true);
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        setError("");
 
         if (!name.trim()) {
-            setError(t("providers.error.nameRequired"));
+            toast.error(t("providers.error.nameRequired"));
             return;
         }
 
         if (!editingProvider && !apiKey.trim()) {
-            setError(t("providers.error.keyRequired"));
+            toast.error(t("providers.error.keyRequired"));
             return;
         }
 
@@ -138,7 +136,7 @@ export default function ProvidersPage() {
             try {
                 parsedMetadata = JSON.parse(metadataText);
             } catch (err) {
-                setError("JSON error in metadata formatting");
+                toast.error("JSON error in metadata formatting");
                 return;
             }
         }
@@ -200,21 +198,23 @@ export default function ProvidersPage() {
 
             setShowModal(false);
             fetchProviders();
+            toast.success('Saved successfully');
         } catch (err: any) {
-            setError(err.message || t("providers.error.saveFailed"));
+            toast.error(err.message || t("providers.error.saveFailed"));
         } finally {
             setSubmitting(false);
         }
     };
 
-    const handleDelete = async (id: string, providerName: string) => {
-        if (!confirm(`Are you sure you want to delete provider "${providerName}"?`)) return;
-        try {
-            await api.deleteProvider(id);
-            fetchProviders();
-        } catch (err: any) {
-            alert(err.message || t("providers.error.deleteFailed"));
-        }
+    const handleDelete = (id: string, providerName: string) => {
+        api.deleteProvider(id)
+            .then(() => {
+                fetchProviders();
+                toast.success('Deleted successfully');
+            })
+            .catch((err: any) => {
+                toast.error(err.message || 'Delete failed');
+            });
     };
 
     const filteredProviders = providers.filter((p) => {
@@ -240,12 +240,12 @@ export default function ProvidersPage() {
             {/* Metrics Header */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.75rem' }}>
                 <Card>
-                    <p style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)' }}>Active Providers</p>
-                    <h3 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.2rem', color: '#10b981' }}>{activeCount}</h3>
+                    <p style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--muted-foreground)' }}>Active Providers</p>
+                    <h3 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.2rem', color: 'var(--success)' }}>{activeCount}</h3>
                 </Card>
                 <Card>
-                    <p style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)' }}>Supported Vendors</p>
-                    <h3 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.2rem', color: '#3b82f6' }}>{templates.length} Preset</h3>
+                    <p style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--muted-foreground)' }}>Supported Vendors</p>
+                    <h3 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.2rem', color: 'var(--accent)' }}>{templates.length} Preset</h3>
                 </Card>
             </div>
 
@@ -261,8 +261,8 @@ export default function ProvidersPage() {
                             fontSize: '0.85rem',
                             fontWeight: 500,
                             border: '1px solid var(--border)',
-                            backgroundColor: filter === f ? 'var(--btn-primary-bg, #3b82f6)' : 'var(--card-bg)',
-                            color: filter === f ? '#fff' : 'var(--text-muted)',
+                            backgroundColor: filter === f ? 'var(--primary)' : 'var(--card)',
+                            color: filter === f ? 'var(--primary-foreground)' : 'var(--muted-foreground)',
                             cursor: 'pointer',
                         }}
                     >
@@ -286,21 +286,21 @@ export default function ProvidersPage() {
                 <Card style={{ padding: 0, overflow: 'hidden' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
                         <thead>
-                            <tr style={{ borderBottom: '1px solid var(--border)', backgroundColor: 'rgba(255, 255, 255, 0.02)' }}>
-                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.name")}</th>
-                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.type")}</th>
-                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.baseUrl")}</th>
-                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.keyStatus")}</th>
-                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.status")}</th>
-                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'right' }}>Actions</th>
+                            <tr style={{ borderBottom: '1px solid var(--border)', backgroundColor: 'var(--surface-sunken)' }}>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--muted-foreground)', fontWeight: 600 }}>{t("providers.col.name")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--muted-foreground)', fontWeight: 600 }}>{t("providers.col.type")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--muted-foreground)', fontWeight: 600 }}>{t("providers.col.baseUrl")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--muted-foreground)', fontWeight: 600 }}>{t("providers.col.keyStatus")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--muted-foreground)', fontWeight: 600 }}>{t("providers.col.status")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--muted-foreground)', fontWeight: 600, textAlign: 'right' }}>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             {filteredProviders.map((p) => (
                                 <tr key={p.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                                    <td style={{ padding: '0.9rem 1.25rem', fontWeight: 600, color: 'var(--text-main)' }}>
+                                    <td style={{ padding: '0.9rem 1.25rem', fontWeight: 600, color: 'var(--foreground)' }}>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                            <Server style={{ width: '16px', height: '16px', color: '#3b82f6' }} />
+                                            <Server style={{ width: '16px', height: '16px', color: 'var(--accent)' }} />
                                             <span>{p.name}</span>
                                         </div>
                                     </td>
@@ -309,11 +309,11 @@ export default function ProvidersPage() {
                                             {p.type}
                                         </span>
                                     </td>
-                                    <td style={{ padding: '0.9rem 1.25rem', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                                    <td style={{ padding: '0.9rem 1.25rem', fontFamily: 'var(--font-mono)', fontSize: '0.8rem', color: 'var(--muted-foreground)' }}>
                                         {p.base_url}
                                     </td>
                                     <td style={{ padding: '0.9rem 1.25rem' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: p.has_api_key ? '#10b981' : '#f59e0b', fontSize: '0.8rem' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: p.has_api_key ? 'var(--success)' : 'var(--warning)', fontSize: '0.8rem' }}>
                                             {p.has_api_key ? <Lock style={{ width: '13px', height: '13px' }} /> : <Key style={{ width: '13px', height: '13px' }} />}
                                             <span>{p.has_api_key ? 'Encrypted API Key' : 'No Key Configured'}</span>
                                         </div>
@@ -348,16 +348,9 @@ export default function ProvidersPage() {
                 maxWidth="600px"
             >
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                    {error && (
-                        <div style={{ padding: '0.75rem', borderRadius: '8px', backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#ef4444', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <AlertTriangle style={{ width: '16px', height: '16px', flexShrink: 0 }} />
-                            <span>{error}</span>
-                        </div>
-                    )}
-
                     {!editingProvider && templates.length > 0 && (
                         <div>
-                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--muted-foreground)', display: 'block', marginBottom: '0.4rem' }}>
                                 Provider Preset Template
                             </label>
                             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '0.4rem', maxHeight: '120px', overflowY: 'auto', padding: '0.3rem', border: '1px solid var(--border)', borderRadius: '8px' }}>
@@ -370,9 +363,9 @@ export default function ProvidersPage() {
                                             padding: '0.4rem 0.6rem',
                                             borderRadius: '6px',
                                             border: '1px solid',
-                                            borderColor: type === tmpl.type ? '#3b82f6' : 'var(--border)',
-                                            backgroundColor: type === tmpl.type ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
-                                            color: type === tmpl.type ? '#3b82f6' : 'var(--text-main)',
+                                            borderColor: type === tmpl.type ? 'var(--accent)' : 'var(--border)',
+                                            backgroundColor: type === tmpl.type ? 'var(--info-surface)' : 'transparent',
+                                            color: type === tmpl.type ? 'var(--accent)' : 'var(--foreground)',
                                             fontSize: '0.75rem',
                                             fontWeight: 500,
                                             textAlign: 'center',
@@ -388,7 +381,7 @@ export default function ProvidersPage() {
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                         <div>
-                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--muted-foreground)', display: 'block', marginBottom: '0.3rem' }}>
                                 {t("providers.form.name")}
                             </label>
                             <input
@@ -401,7 +394,7 @@ export default function ProvidersPage() {
                             />
                         </div>
                         <div>
-                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--muted-foreground)', display: 'block', marginBottom: '0.3rem' }}>
                                 {t("providers.form.type")}
                             </label>
                             <select
@@ -425,7 +418,7 @@ export default function ProvidersPage() {
                     </div>
 
                     <div>
-                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--muted-foreground)', display: 'block', marginBottom: '0.3rem' }}>
                             {t("providers.form.baseUrl")}
                         </label>
                         <input
@@ -439,9 +432,9 @@ export default function ProvidersPage() {
                     </div>
 
                     <div>
-                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--muted-foreground)', display: 'block', marginBottom: '0.3rem' }}>
                             {t("providers.form.apiKey")}
-                            <span style={{ fontSize: '0.75rem', fontWeight: 400, color: 'var(--text-dim)', marginLeft: '0.4rem' }}>
+                            <span style={{ fontSize: '0.75rem', fontWeight: 400, color: 'var(--muted-foreground)', marginLeft: '0.4rem' }}>
                                 (Supports multi-key pool: sk-1, sk-2)
                             </span>
                         </label>

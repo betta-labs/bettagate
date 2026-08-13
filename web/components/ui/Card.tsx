@@ -8,7 +8,7 @@ interface CardProps {
 
 export function Card({ children, className = '', style = {} }: CardProps) {
   return (
-    <div className={`card glass ${className}`} style={{ padding: '1.25rem', borderRadius: '12px', border: '1px solid var(--border)', ...style }}>
+    <div className={`panel ${className}`} style={{ padding: '1.25rem', ...style }}>
       {children}
     </div>
   );

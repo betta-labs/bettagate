@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { LayoutGrid, Plus, Trash2 } from 'lucide-react';
 import { api, Application } from '../../lib/api';
+import { useToast } from '../../components/ui';
 
 export default function ApplicationsPage() {
   const [apps, setApps] = useState<Application[]>([]);
@@ -11,14 +12,14 @@ export default function ApplicationsPage() {
   const [description, setDescription] = useState('');
   const [budget, setBudget] = useState('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const toast = useToast();
 
   const load = async () => {
     setLoading(true);
     try {
       setApps(await api.getApplications());
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message);
     } finally {
       setLoading(false);
     }
@@ -30,7 +31,6 @@ export default function ApplicationsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
     if (!name) return;
     try {
       await api.createApplication({
@@ -39,13 +39,14 @@ export default function ApplicationsPage() {
         ...(description ? { description } : {}),
         ...(budget ? { monthly_budget_usd: parseFloat(budget) } : {}),
       });
+      toast.success('Application created successfully');
       setName('');
       setType('');
       setDescription('');
       setBudget('');
       load();
     } catch (err: any) {
-      setError(err.message);
+      toast.error(err.message);
     }
   };
 
@@ -53,20 +54,16 @@ export default function ApplicationsPage() {
     <div>
       <header style={{ marginBottom: '2rem' }}>
         <h1 style={{ fontSize: '1.75rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <LayoutGrid style={{ width: '24px', height: '24px', color: '#a78bfa' }} />
+          <LayoutGrid style={{ width: '24px', height: '24px', color: 'var(--muted-foreground)' }} />
           Applications
         </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+        <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
           Logical consumers (CLI, IDE, backend, agent) for per-app cost attribution and budgets.
         </p>
       </header>
 
-      {error && (
-        <div style={{ backgroundColor: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', padding: '1rem', borderRadius: '8px', color: '#fca5a5', marginBottom: '1.5rem' }}>{error}</div>
-      )}
-
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1.5rem' }}>
-        <div className="glass-card">
+        <div className="panel">
           <p style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '1rem' }}>Create Application</p>
           <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             <input className="form-input" placeholder="Name (e.g. Claude Code)" value={name} onChange={(e) => setName(e.target.value)} required />
@@ -79,22 +76,22 @@ export default function ApplicationsPage() {
           </form>
         </div>
 
-        <div className="glass-card">
+        <div className="panel">
           <p style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '1rem' }}>Applications ({apps.length})</p>
           {loading ? (
-            <p style={{ color: 'var(--text-dim)' }}>Loading…</p>
+            <p style={{ color: 'var(--muted-foreground)' }}>Loading…</p>
           ) : apps.length === 0 ? (
-            <p style={{ color: 'var(--text-dim)' }}>No applications yet.</p>
+            <p style={{ color: 'var(--muted-foreground)' }}>No applications yet.</p>
           ) : (
             apps.map((a) => (
               <div key={a.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.7rem 0', borderBottom: '1px solid var(--border)' }}>
                 <div>
                   <p style={{ fontWeight: 600 }}>{a.name}</p>
-                  <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)' }}>
                     {a.type || 'app'} · {a.monthly_budget_usd ? `$${a.monthly_budget_usd}/mo` : 'no budget'} · {a.status}
                   </p>
                 </div>
-                <button onClick={() => { if (confirm(`Delete application "${a.name}"?`)) { api.deleteApplication(a.id).then(load).catch((err: any) => setError(err.message)); } }} style={{ background: 'none', border: 'none', color: '#fb7185', cursor: 'pointer' }}>
+                <button onClick={() => { api.deleteApplication(a.id).then(() => { toast.success('Deleted successfully'); load(); }).catch((err: any) => toast.error(err.message || 'Delete failed')); }} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer' }}>
                   <Trash2 style={{ width: '16px', height: '16px' }} />
                 </button>
               </div>

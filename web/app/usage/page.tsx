@@ -2,8 +2,12 @@
 
 import React, { useEffect, useState } from 'react';
 import { api, UsageSummary, UsageEvent, AppUsageSummary } from '../../lib/api';
-import { BarChart3, Clock, KeyRound, ShieldCheck, Activity, RefreshCw } from 'lucide-react';
+import { BarChart3, RefreshCw } from 'lucide-react';
 import { useI18n } from '../../lib/i18n';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Panel } from '../../components/ui/Panel';
+import { Metric } from '../../components/ui/Metric';
+import { Mono } from '../../components/ui/Mono';
 
 export default function UsagePage() {
   const { t } = useI18n();
@@ -36,55 +40,39 @@ export default function UsagePage() {
 
   return (
     <div>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{t('usage.title')}</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            {t('usage.subtitle')}
-          </p>
-        </div>
+      <PageHeader
+        title={t('usage.title')}
+        subtitle={t('usage.subtitle')}
+        action={
         <button onClick={loadData} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <RefreshCw style={{ width: '14px', height: '14px', animation: loading ? 'spin 1s linear infinite' : 'none' }} />
           Refresh Logs
         </button>
-      </div>
+        }
+      />
 
-      {/* Summary Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.25rem', marginBottom: '2rem' }}>
-        <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Total Requests</p>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginTop: '0.35rem' }}>
-            {(summary?.total_requests || 0).toLocaleString()}
-          </h2>
+      {/* Summary Metrics — one panel, divide-x columns */}
+      <Panel bodyClassName="row-divide" style={{ padding: 0 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)' }}>
+          <div style={{ padding: '1.1rem 1.25rem', borderRight: '1px solid var(--border)' }}>
+            <Metric label="Total Requests" value={(summary?.total_requests || 0).toLocaleString()} />
+          </div>
+          <div style={{ padding: '1.1rem 1.25rem', borderRight: '1px solid var(--border)' }}>
+            <Metric label="Prompt Tokens" value={(summary?.total_prompt_tokens || 0).toLocaleString()} />
+          </div>
+          <div style={{ padding: '1.1rem 1.25rem', borderRight: '1px solid var(--border)' }}>
+            <Metric label="Completion Tokens" value={(summary?.total_completion_tokens || 0).toLocaleString()} />
+          </div>
+          <div style={{ padding: '1.1rem 1.25rem' }}>
+            <Metric label="Total Cost (USD)" value={`$${(summary?.total_cost || 0).toFixed(4)}`} />
+          </div>
         </div>
-        <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Prompt Tokens</p>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginTop: '0.35rem', color: '#60a5fa' }}>
-            {(summary?.total_prompt_tokens || 0).toLocaleString()}
-          </h2>
-        </div>
-        <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Completion Tokens</p>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginTop: '0.35rem', color: '#c084fc' }}>
-            {(summary?.total_completion_tokens || 0).toLocaleString()}
-          </h2>
-        </div>
-        <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Total Cost (USD)</p>
-          <h2 style={{ fontSize: '1.6rem', fontWeight: 700, marginTop: '0.35rem', color: '#fbbf24' }}>
-            ${(summary?.total_cost || 0).toFixed(4)}
-          </h2>
-        </div>
-      </div>
+      </Panel>
 
       {/* Cost by Application */}
-      <div className="glass-card" style={{ padding: 0, overflow: 'hidden', marginBottom: '1.5rem' }}>
-        <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border)' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>{t('usage.costByApp')}</h3>
-        </div>
+      <Panel title={t('usage.costByApp')} style={{ marginBottom: '1.5rem' }} bodyClassName="" >
         {appBreakdown.length === 0 ? (
-          <p style={{ color: 'var(--text-dim)', padding: '2rem', textAlign: 'center' }}>
+          <p style={{ color: 'var(--muted-foreground)', padding: '2rem', textAlign: 'center' }}>
             {t('usage.noAppAttribution')}
           </p>
         ) : (
@@ -101,28 +89,26 @@ export default function UsagePage() {
               {appBreakdown.map((a, i) => (
                 <tr key={a.application_id || i}>
                   <td style={{ fontWeight: 600 }}>{a.app_name || 'unknown'}</td>
-                  <td style={{ color: 'var(--text-muted)' }}>{a.total_requests.toLocaleString()}</td>
-                  <td style={{ color: 'var(--text-muted)' }}>{a.total_tokens.toLocaleString()}</td>
-                  <td style={{ color: '#fbbf24' }}>${a.total_cost.toFixed(4)}</td>
+                  <td>{a.total_requests.toLocaleString()}</td>
+                  <td>{a.total_tokens.toLocaleString()}</td>
+                  <td style={{ textAlign: 'right' }}>${a.total_cost.toFixed(4)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
-      </div>
+      </Panel>
 
       {/* Audit Log Table */}
-      <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>{t('usage.logsTitle')}</h3>
-          <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No raw prompts or completions stored by default</span>
-        </div>
-
+      <Panel
+        title={t('usage.logsTitle')}
+        actions={<span style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)' }}>No raw prompts or completions stored by default</span>}
+      >
         {loading ? (
-          <p style={{ color: 'var(--text-dim)', textAlign: 'center', padding: '3rem 0' }}>Loading logs...</p>
+          <p style={{ color: 'var(--muted-foreground)', textAlign: 'center', padding: '3rem 0' }}>Loading logs...</p>
         ) : logs.length === 0 ? (
-          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-            <BarChart3 style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--text-dim)' }} />
+          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--muted-foreground)' }}>
+            <BarChart3 style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--muted-foreground)' }} />
             <p style={{ fontSize: '0.95rem', fontWeight: 500 }}>{t('usage.noLogs')}</p>
           </div>
         ) : (
@@ -140,10 +126,10 @@ export default function UsagePage() {
             <tbody>
               {logs.map((evt) => (
                 <tr key={evt.id}>
-                  <td style={{ fontFamily: 'monospace', fontWeight: 600, color: '#60a5fa' }}>
-                    {evt.request_id || evt.id.slice(0, 12)}
+                  <td>
+                    <Mono>{evt.request_id || evt.id.slice(0, 12)}</Mono>
                   </td>
-                  <td style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+                  <td style={{ color: 'var(--muted-foreground)', fontSize: '0.8rem' }}>
                     {new Date(evt.created_at).toLocaleString()}
                   </td>
                   <td>
@@ -151,16 +137,16 @@ export default function UsagePage() {
                       {evt.status}
                     </span>
                   </td>
-                  <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{evt.model_id || 'default'}</td>
+                  <td><Mono>{evt.model_id || 'default'}</Mono></td>
                   <td style={{ fontSize: '0.85rem' }}>
-                    <span style={{ color: '#60a5fa' }}>{evt.input_tokens}</span>
-                    <span style={{ color: 'var(--text-dim)', margin: '0 0.25rem' }}>/</span>
-                    <span style={{ color: '#c084fc' }}>{evt.output_tokens}</span>
-                    <span style={{ color: 'var(--text-dim)', fontSize: '0.75rem', marginLeft: '0.5rem' }}>
+                    <span>{evt.input_tokens}</span>
+                    <span style={{ color: 'var(--muted-foreground)', margin: '0 0.25rem' }}>/</span>
+                    <span>{evt.output_tokens}</span>
+                    <span style={{ color: 'var(--muted-foreground)', fontSize: '0.75rem', marginLeft: '0.5rem' }}>
                       ({evt.total_tokens} total)
                     </span>
                   </td>
-                  <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                  <td style={{ color: 'var(--muted-foreground)', fontSize: '0.8rem' }}>
                     {evt.latency_ms ? `${evt.latency_ms} ms` : '-'}
                   </td>
                 </tr>
@@ -168,7 +154,7 @@ export default function UsagePage() {
             </tbody>
           </table>
         )}
-      </div>
+      </Panel>
     </div>
   );
 }

@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { api, RoutingRule, Provider, RouteTarget, ProviderTemplate } from '../../lib/api';
 import { Plus, GitFork, Trash2, ArrowDown, Layers, ShieldCheck, X } from 'lucide-react';
+import { useToast } from '../../components/ui';
 
 export default function RoutingRulesPage() {
+  const toast = useToast();
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
@@ -19,7 +21,6 @@ export default function RoutingRulesPage() {
   ]);
   const [conditionsText, setConditionsText] = useState<string[]>(['']);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
 
   const loadData = async () => {
     setLoading(true);
@@ -71,9 +72,8 @@ export default function RoutingRulesPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
     if (!matchModel || targets.some((t) => !t.provider_id || !t.model_id)) {
-      setError('Please fill in all required fields for match model and target providers');
+      toast.error('Please fill in all required fields for match model and target providers');
       return;
     }
 
@@ -98,21 +98,23 @@ export default function RoutingRulesPage() {
       setShowModal(false);
       setConditionsText(['']);
       loadData();
+      toast.success('Saved successfully');
     } catch (err: any) {
-      setError(err.message || 'Failed to create rule (conditions must be valid JSON, e.g. {"tier":"gold"})');
+      toast.error(err.message || 'Failed to create rule (conditions must be valid JSON, e.g. {"tier":"gold"})');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: string, model: string) => {
-    if (!confirm(`Delete routing rule for model "${model}"?`)) return;
-    try {
-      await api.deleteRoutingRule(id);
-      loadData();
-    } catch (err: any) {
-      alert(err.message);
-    }
+  const handleDelete = (id: string, model: string) => {
+    api.deleteRoutingRule(id)
+      .then(() => {
+        loadData();
+        toast.success('Deleted successfully');
+      })
+      .catch((err: any) => {
+        toast.error(err.message || 'Delete failed');
+      });
   };
 
   const getProviderName = (id: string) => {
@@ -126,7 +128,7 @@ export default function RoutingRulesPage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Same-Model Routing Rules</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+          <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
             Configure priority & Smooth Weighted Round-Robin (Nginx WRR) for logical model aliases
           </p>
         </div>
@@ -138,29 +140,29 @@ export default function RoutingRulesPage() {
 
       {/* Rules Cards List */}
       {loading ? (
-        <p style={{ color: 'var(--text-dim)', textAlign: 'center', padding: '3rem 0' }}>Loading rules...</p>
+        <p style={{ color: 'var(--muted-foreground)', textAlign: 'center', padding: '3rem 0' }}>Loading rules...</p>
       ) : rules.length === 0 ? (
-        <div className="glass" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-          <GitFork style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--text-dim)' }} />
+        <div className="panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--muted-foreground)' }}>
+          <GitFork style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--muted-foreground)' }} />
           <p style={{ fontSize: '0.95rem', fontWeight: 500 }}>No routing rules configured.</p>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.25rem' }}>
+          <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)', marginTop: '0.25rem' }}>
             Click "Create Routing Rule" to link a logical model to upstream provider targets.
           </p>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
           {rules.map((rule) => (
-            <div key={rule.id} className="glass-card">
+            <div key={rule.id} className="panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                  <div style={{ padding: '0.5rem', borderRadius: '8px', background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa' }}>
+                  <div style={{ padding: '0.5rem', borderRadius: '8px', background: 'var(--info-surface)', color: 'var(--accent)' }}>
                     <GitFork style={{ width: '18px', height: '18px' }} />
                   </div>
                   <div>
                     <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>
-                      <code style={{ color: '#60a5fa' }}>{rule.match_model}</code>
+                      <code style={{ color: 'var(--accent)' }}>{rule.match_model}</code>
                     </h3>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>Strategy: {rule.strategy}</span>
+                    <span style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)' }}>Strategy: {rule.strategy}</span>
                   </div>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
@@ -176,8 +178,8 @@ export default function RoutingRulesPage() {
               </div>
 
               {/* Target Stack */}
-              <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: '8px', padding: '0.75rem 1rem', border: '1px solid var(--border)' }}>
-                <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '0.5rem', fontWeight: 500 }}>
+              <div style={{ background: 'var(--surface-sunken)', borderRadius: '8px', padding: '0.75rem 1rem', border: '1px solid var(--border)' }}>
+                <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)', marginBottom: '0.5rem', fontWeight: 500 }}>
                   Target Resolution Order (Strict Same-Model Failover Order):
                 </p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -190,20 +192,20 @@ export default function RoutingRulesPage() {
                         justifyContent: 'space-between',
                         padding: '0.5rem 0.75rem',
                         borderRadius: '6px',
-                        background: 'rgba(255, 255, 255, 0.03)',
+                        background: 'var(--surface-sunken)',
                         fontSize: '0.85rem',
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#fbbf24', background: 'rgba(245, 158, 11, 0.15)', padding: '0.15rem 0.5rem', borderRadius: '4px' }}>
+                        <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--warning)', background: 'var(--warning-surface)', padding: '0.15rem 0.5rem', borderRadius: '4px' }}>
                           P{t.priority}
                         </span>
                         <span style={{ fontWeight: 600 }}>{getProviderName(t.provider_id)}</span>
-                        <span style={{ color: 'var(--text-dim)', fontFamily: 'monospace', fontSize: '0.75rem' }}>
+                        <span style={{ color: 'var(--muted-foreground)', fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>
                           &rarr; {t.model_id}
                         </span>
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)' }}>
                         <span>Weight: {t.weight || 100}</span>
                       </div>
                     </div>
@@ -217,20 +219,14 @@ export default function RoutingRulesPage() {
 
       {/* Modal */}
       {showModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'oklch(0.15 0.01 60 / 0.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
           <div style={{ backgroundColor: 'var(--bg-modal)', border: '1px solid var(--border)', borderRadius: '12px', width: '560px', padding: '1.75rem', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Create Same-Model Routing Rule</h3>
-              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', color: 'var(--muted-foreground)', cursor: 'pointer' }}>
                 <X style={{ width: '18px', height: '18px' }} />
               </button>
             </div>
-
-            {error && (
-              <div style={{ padding: '0.65rem 0.85rem', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', borderRadius: '6px', color: '#fb7185', fontSize: '0.8rem', marginBottom: '1rem' }}>
-                {error}
-              </div>
-            )}
 
             <form onSubmit={handleCreate}>
               <div className="form-group">
@@ -372,7 +368,7 @@ export default function RoutingRulesPage() {
                     />
 
                     {targets.length > 1 && (
-                      <button type="button" onClick={() => removeTargetRow(idx)} style={{ background: 'none', border: 'none', color: '#fb7185', cursor: 'pointer' }}>
+                      <button type="button" onClick={() => removeTargetRow(idx)} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer' }}>
                         <X style={{ width: '16px', height: '16px' }} />
                       </button>
                     )}

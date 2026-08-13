@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { api, ModelEntity, Provider, ProviderTemplate } from '../../lib/api';
 import { Plus, Boxes, Trash2, X, DollarSign, Cpu } from 'lucide-react';
+import { useToast } from '../../components/ui';
 
 export default function ModelsPage() {
+  const toast = useToast();
   const [models, setModels] = useState<ModelEntity[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
@@ -19,7 +21,6 @@ export default function ModelsPage() {
   const [inputPrice, setInputPrice] = useState<number>(0.14);
   const [outputPrice, setOutputPrice] = useState<number>(0.28);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
 
   const loadData = async () => {
     setLoading(true);
@@ -82,9 +83,8 @@ export default function ModelsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
     if (!providerId || !providerModelId || !displayName) {
-      setError('Please fill in all required fields');
+      toast.error('Please fill in all required fields');
       return;
     }
 
@@ -100,21 +100,23 @@ export default function ModelsPage() {
       });
       setShowModal(false);
       loadData();
+      toast.success('Saved successfully');
     } catch (err: any) {
-      setError(err.message || 'Failed to register model');
+      toast.error(err.message || 'Failed to register model');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Unregister model "${name}"?`)) return;
-    try {
-      await api.deleteModel(id);
-      loadData();
-    } catch (err: any) {
-      alert(err.message);
-    }
+  const handleDelete = (id: string, name: string) => {
+    api.deleteModel(id)
+      .then(() => {
+        loadData();
+        toast.success('Deleted successfully');
+      })
+      .catch((err: any) => {
+        toast.error(err.message || 'Delete failed');
+      });
   };
 
   const getProviderName = (id: string) => {
@@ -128,7 +130,7 @@ export default function ModelsPage() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Model Registry & Pricing</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+          <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
             Upstream model capabilities, context window limits, and token pricing catalog
           </p>
         </div>
@@ -139,43 +141,43 @@ export default function ModelsPage() {
       </div>
 
       {loading ? (
-        <p style={{ color: 'var(--text-dim)', textAlign: 'center', padding: '3rem 0' }}>Loading models...</p>
+        <p style={{ color: 'var(--muted-foreground)', textAlign: 'center', padding: '3rem 0' }}>Loading models...</p>
       ) : models.length === 0 ? (
-        <div className="glass" style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-          <Boxes style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--text-dim)' }} />
+        <div className="panel" style={{ padding: '3rem', textAlign: 'center', color: 'var(--muted-foreground)' }}>
+          <Boxes style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--muted-foreground)' }} />
           <p style={{ fontSize: '0.95rem', fontWeight: 500 }}>No models registered in catalog.</p>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.25rem' }}>
+          <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)', marginTop: '0.25rem' }}>
             Click "Register Model" above to configure model capabilities & token costs.
           </p>
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.25rem' }}>
           {models.map((m) => (
-            <div key={m.id} className="glass-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <div key={m.id} className="panel" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#60a5fa', background: 'rgba(59, 130, 246, 0.15)', padding: '0.2rem 0.55rem', borderRadius: '9999px' }}>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--accent)', background: 'var(--info-surface)', padding: '0.2rem 0.55rem', borderRadius: '9999px' }}>
                     {getProviderName(m.provider_id)}
                   </span>
                   <span className={`badge badge-${m.status}`}>{m.status}</span>
                 </div>
                 <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.25rem' }}>{m.display_name}</h3>
-                <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontFamily: 'monospace', marginBottom: '1rem' }}>
+                <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)', fontFamily: 'var(--font-mono)', marginBottom: '1rem' }}>
                   ID: {m.provider_model_id}
                 </p>
 
-                <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: '8px', padding: '0.75rem', fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.35rem', border: '1px solid var(--border)', marginBottom: '1rem' }}>
+                <div style={{ background: 'var(--surface-sunken)', borderRadius: '8px', padding: '0.75rem', fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.35rem', border: '1px solid var(--border)', marginBottom: '1rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Context Window:</span>
+                    <span style={{ color: 'var(--muted-foreground)' }}>Context Window:</span>
                     <span style={{ fontWeight: 600 }}>{m.context_window ? `${(m.context_window / 1000).toFixed(0)}k` : 'N/A'}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Input Price / 1M:</span>
-                    <span style={{ fontWeight: 600, color: '#34d399' }}>${m.input_price || 0}</span>
+                    <span style={{ color: 'var(--muted-foreground)' }}>Input Price / 1M:</span>
+                    <span style={{ fontWeight: 600, color: 'var(--success)' }}>${m.input_price || 0}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Output Price / 1M:</span>
-                    <span style={{ fontWeight: 600, color: '#fbbf24' }}>${m.output_price || 0}</span>
+                    <span style={{ color: 'var(--muted-foreground)' }}>Output Price / 1M:</span>
+                    <span style={{ fontWeight: 600, color: 'var(--warning)' }}>${m.output_price || 0}</span>
                   </div>
                 </div>
               </div>
@@ -192,20 +194,14 @@ export default function ModelsPage() {
 
       {/* Modal */}
       {showModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'oklch(0.15 0.01 60 / 0.45)', backdropFilter: 'blur(2px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
           <div style={{ backgroundColor: 'var(--bg-modal)', border: '1px solid var(--border)', borderRadius: '12px', width: '460px', padding: '1.75rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
               <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Register Upstream Model</h3>
-              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', color: 'var(--muted-foreground)', cursor: 'pointer' }}>
                 <X style={{ width: '18px', height: '18px' }} />
               </button>
             </div>
-
-            {error && (
-              <div style={{ padding: '0.65rem 0.85rem', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', borderRadius: '6px', color: '#fb7185', fontSize: '0.8rem', marginBottom: '1rem' }}>
-                {error}
-              </div>
-            )}
 
             <form onSubmit={handleCreate}>
               <div className="form-group">

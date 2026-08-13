@@ -12,12 +12,12 @@ interface EmptyStateProps {
 
 export function EmptyState({ icon, title, description, actionText, onAction }: EmptyStateProps) {
   return (
-    <div className="card glass" style={{ padding: '3.5rem 1.5rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', borderRadius: '12px', border: '1px dashed var(--border)' }}>
-      <div style={{ padding: '1rem', borderRadius: '50%', background: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', marginBottom: '1rem' }}>
+    <div className="panel" style={{ padding: '3.5rem 1.5rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', border: '1px dashed var(--border-strong)' }}>
+      <div style={{ padding: '1rem', borderRadius: '50%', background: 'var(--surface-sunken)', color: 'var(--muted-foreground)', marginBottom: '1rem' }}>
         {icon || <FolderOpen style={{ width: '32px', height: '32px' }} />}
       </div>
-      <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.4rem', color: 'var(--text-main)' }}>{title}</h3>
-      <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: '420px', marginBottom: actionText ? '1.5rem' : 0, lineHeight: 1.45 }}>{description}</p>
+      <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '0.4rem', color: 'var(--foreground)' }}>{title}</h3>
+      <p style={{ fontSize: '0.85rem', color: 'var(--muted-foreground)', maxWidth: '420px', marginBottom: actionText ? '1.5rem' : 0, lineHeight: 1.45 }}>{description}</p>
       {actionText && onAction && (
         <Button variant="primary" onClick={onAction}>
           {actionText}

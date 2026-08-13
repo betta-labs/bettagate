@@ -27,7 +27,7 @@ export default function LoginPage() {
     <div
       style={{
         minHeight: '100vh',
-        backgroundColor: 'var(--bg-main)',
+        backgroundColor: 'var(--background)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -35,43 +35,42 @@ export default function LoginPage() {
       }}
     >
       <div
-        className="glass-card"
+        className="panel"
         style={{
           width: '420px',
-          padding: '2.5rem',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.7)',
+          padding: '2.25rem 2rem',
+          boxShadow: '0 1px 2px 0 oklch(0.15 0.01 60 / 0.06)',
         }}
       >
         {/* Header Logo */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '2rem', textAlign: 'center' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '1.75rem', textAlign: 'center' }}>
           <div
             style={{
-              width: '54px',
-              height: '54px',
-              borderRadius: '16px',
-              background: 'linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%)',
+              width: '48px',
+              height: '48px',
+              borderRadius: 'var(--radius)',
+              background: 'var(--primary)',
+              color: 'var(--primary-foreground)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              boxShadow: '0 8px 24px rgba(59, 130, 246, 0.5)',
               marginBottom: '1rem',
             }}
           >
-            <ShieldCheck style={{ width: '32px', height: '32px', color: '#fff' }} />
+            <ShieldCheck style={{ width: '26px', height: '26px' }} />
           </div>
           <h1
             style={{
-              fontSize: '1.6rem',
+              fontSize: '1.4rem',
               fontWeight: 700,
+              fontFamily: 'var(--font-display)',
               letterSpacing: '-0.02em',
-              background: 'linear-gradient(135deg, #ffffff 0%, #9ca3af 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
+              color: 'var(--foreground)',
             }}
           >
             {t('login.console')}
           </h1>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+          <p style={{ fontSize: '0.84rem', color: 'var(--muted-foreground)', marginTop: '0.35rem', lineHeight: 1.4 }}>
             {t('login.subtitle')}
           </p>
         </div>
@@ -79,16 +78,16 @@ export default function LoginPage() {
         {/* SSO Action Buttons */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.75rem' }}>
           {loading ? (
-            <p style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>{t('login.loading')}</p>
+            <p style={{ textAlign: 'center', color: 'var(--muted-foreground)', fontSize: '0.85rem' }}>{t('login.loading')}</p>
           ) : (
             <>
               {providers.some((p) => p.id === 'github') && (
                 <button
                   onClick={() => handleLogin('github')}
                   className="btn btn-secondary"
-                  style={{ width: '100%', padding: '0.75rem', justifyContent: 'center', fontSize: '0.9rem' }}
+                  style={{ width: '100%', padding: '0.7rem', justifyContent: 'center' }}
                 >
-                  <Github style={{ width: '18px', height: '18px' }} />
+                  <Github style={{ width: '17px', height: '17px' }} />
                   {t('login.github')}
                 </button>
               )}
@@ -97,9 +96,9 @@ export default function LoginPage() {
                 <button
                   onClick={() => handleLogin('google')}
                   className="btn btn-secondary"
-                  style={{ width: '100%', padding: '0.75rem', justifyContent: 'center', fontSize: '0.9rem' }}
+                  style={{ width: '100%', padding: '0.7rem', justifyContent: 'center' }}
                 >
-                  <Globe style={{ width: '18px', height: '18px' }} />
+                  <Globe style={{ width: '17px', height: '17px' }} />
                   {t('login.google')}
                 </button>
               )}
@@ -108,17 +107,17 @@ export default function LoginPage() {
               <button
                 onClick={() => handleLogin('mock')}
                 className="btn btn-primary"
-                style={{ width: '100%', padding: '0.75rem', justifyContent: 'center', fontSize: '0.9rem' }}
+                style={{ width: '100%', padding: '0.7rem', justifyContent: 'center' }}
               >
-                <Lock style={{ width: '18px', height: '18px' }} />
+                <Lock style={{ width: '17px', height: '17px' }} />
                 {t('login.mock')}
-                <ArrowRight style={{ width: '16px', height: '16px' }} />
+                <ArrowRight style={{ width: '15px', height: '15px' }} />
               </button>
             </>
           )}
         </div>
 
-        <div style={{ textAlign: 'center', borderTop: '1px solid var(--border)', paddingTop: '1.25rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+        <div style={{ textAlign: 'center', borderTop: '1px solid var(--border)', paddingTop: '1.1rem', fontSize: '0.74rem', color: 'var(--muted-foreground)' }}>
           <span>{t('login.protected')}</span>
         </div>
       </div>
