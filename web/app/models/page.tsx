@@ -180,14 +180,40 @@ export default function ModelsPage() {
               </div>
 
               <div className="form-group">
-                <label className="form-label">Provider Model ID *</label>
-                <input
-                  className="form-input"
-                  placeholder="e.g. gpt-4o-2024-08-06"
-                  value={providerModelId}
-                  onChange={(e) => setProviderModelId(e.target.value)}
-                  required
-                />
+                <label className="form-label">Provider Model ID * (下拉快速选择 / 可自定义)</label>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <select
+                    className="form-select"
+                    style={{ flex: 1 }}
+                    value={["deepseek-v4-flash", "deepseek-v4-pro", "gpt-5.5", "gpt-4o", "gpt-4o-mini", "claude-sonnet-5", "gemini-3.5-flash", "kimi-k3", "zai-org/glm-5.2", "qwen3.7-max"].includes(providerModelId) ? providerModelId : "custom"}
+                    onChange={(e) => {
+                      if (e.target.value !== "custom") {
+                        setProviderModelId(e.target.value);
+                        setDisplayName(e.target.value);
+                      }
+                    }}
+                  >
+                    <option value="deepseek-v4-flash">deepseek-v4-flash (DeepSeek V4 Flash)</option>
+                    <option value="deepseek-v4-pro">deepseek-v4-pro (DeepSeek V4 Pro)</option>
+                    <option value="gpt-5.5">gpt-5.5 (OpenAI Flagship)</option>
+                    <option value="gpt-4o">gpt-4o (OpenAI)</option>
+                    <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
+                    <option value="claude-sonnet-5">claude-sonnet-5 (Claude)</option>
+                    <option value="gemini-3.5-flash">gemini-3.5-flash (Gemini)</option>
+                    <option value="kimi-k3">kimi-k3 (Kimi)</option>
+                    <option value="zai-org/glm-5.2">zai-org/glm-5.2 (GLM 5.2)</option>
+                    <option value="qwen3.7-max">qwen3.7-max (Qwen)</option>
+                    <option value="custom">-- 自定义 Model ID --</option>
+                  </select>
+                  <input
+                    className="form-input"
+                    style={{ flex: 1 }}
+                    placeholder="自定义 Model ID"
+                    value={providerModelId}
+                    onChange={(e) => setProviderModelId(e.target.value)}
+                    required
+                  />
+                </div>
               </div>
 
               <div className="form-group">
