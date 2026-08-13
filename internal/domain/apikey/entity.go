@@ -6,6 +6,7 @@ type APIKey struct {
 	ID               string         `json:"id"`
 	OrgID            string         `json:"organization_id"`
 	AppID            *string        `json:"application_id,omitempty"`
+	ProjectID        *string        `json:"project_id,omitempty"`
 	Name             string         `json:"name"`
 	KeyPrefix        string         `json:"key_prefix"`
 	KeyHash          string         `json:"-"`

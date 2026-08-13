@@ -98,6 +98,7 @@ func New(cfg *config.Config) (*App, error) {
 	var budgetRepo *repoPostgres.BudgetRepository
 	var auditRepo *repoPostgres.AdminEventRepository
 	var promptRepo *repoPostgres.PromptRepository
+	var projectRepo *repoPostgres.ProjectRepository
 
 	webhookDispatcher := webhook.NewAsyncDispatcher()
 
@@ -115,6 +116,7 @@ func New(cfg *config.Config) (*App, error) {
 		budgetRepo = repoPostgres.NewBudgetRepository(dbPool)
 		auditRepo = repoPostgres.NewAdminEventRepository(dbPool)
 		promptRepo = repoPostgres.NewPromptRepository(dbPool)
+		projectRepo = repoPostgres.NewProjectRepository(dbPool)
 
 		eps, _ := webhookRepo.ListAll(context.Background())
 		for _, ep := range eps {
@@ -313,6 +315,11 @@ func New(cfg *config.Config) (*App, error) {
 	// Multi-instance routing hot-reload (PG LISTEN/NOTIFY).
 	startRoutingWatcher(context.Background(), dbPool, routingRepo, resolver, log)
 
+	// Data retention / GDPR cleanup (BG_RETENTION_DAYS, 0 = disabled).
+	if days, err := strconv.Atoi(os.Getenv("BG_RETENTION_DAYS")); err == nil && days > 0 {
+		startRetentionJob(context.Background(), usageRepo, auditRepo, days, log)
+	}
+
 	// Prompt template injection (X-BettaGate-Prompt-ID header).
 	if promptRepo != nil {
 		dataPipeline.SetPromptResolver(func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error) {
@@ -359,6 +366,9 @@ func New(cfg *config.Config) (*App, error) {
 		// Share circuit state across gateway replicas (graceful in-memory
 		// fallback when Redis is unavailable).
 		circuitBreakers.SetStateStore(redisStore)
+		// Share provider health across replicas.
+		healthProber.SetHealthStore(redisStore)
+		dataPipeline.SetHealthStore(redisStore)
 	}
 
 	// --- Response cache (exact-match always; semantic optional) ---
@@ -606,6 +616,7 @@ func New(cfg *config.Config) (*App, error) {
 			budgetH := serverHandler.NewBudgetHandler(budgetRepo, invalidateBudgetCache)
 			auditH := serverHandler.NewAuditHandler(auditRepo)
 			promptH := serverHandler.NewPromptHandler(promptRepo)
+			projectH := serverHandler.NewProjectHandler(projectRepo)
 
 			// Protected management routes.
 			r.Group(func(r chi.Router) {
@@ -681,12 +692,14 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/usage/requests", usageH.GetEvents)
 				r.Get("/usage/apps", usageH.GetAppBreakdown)
 				r.Get("/usage/timeseries", usageH.GetTimeseries)
+				r.Get("/usage/projects", usageH.GetProjectBreakdown)
 
 				r.Get("/budgets", budgetH.Get)
 				r.Put("/budgets", budgetH.Upsert)
 				r.Delete("/budgets", budgetH.Delete)
 
 				r.Get("/audit/events", auditH.List)
+				r.Get("/audit/export", auditH.Export)
 
 				r.Get("/prompts", promptH.List)
 				r.Post("/prompts", promptH.Create)
@@ -696,6 +709,12 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/prompts/{id}/versions", promptH.ListVersions)
 				r.Post("/prompts/{id}/versions", promptH.AddVersion)
 				r.Get("/prompts/{id}/versions/{version}", promptH.GetVersion)
+
+				r.Get("/projects", projectH.List)
+				r.Post("/projects", projectH.Create)
+				r.Get("/projects/{id}", projectH.GetByID)
+				r.Put("/projects/{id}", projectH.Update)
+				r.Delete("/projects/{id}", projectH.Delete)
 			})
 		}
 	})

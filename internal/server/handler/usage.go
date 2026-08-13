@@ -167,3 +167,31 @@ func (h *UsageHandler) GetTimeseries(w http.ResponseWriter, r *http.Request) {
 	}
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": points})
 }
+
+func (h *UsageHandler) GetProjectBreakdown(w http.ResponseWriter, r *http.Request) {
+	orgID := r.URL.Query().Get("organization_id")
+	if orgID == "" || orgID == "*" {
+		orgID = defaultOrgID
+	}
+	if !gwMiddleware.OrgAllowed(r.Context(), orgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have access to this organization", "forbidden")
+		return
+	}
+	if h.repo == nil {
+		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainUsage.UsageSummary{}})
+		return
+	}
+	now := time.Now()
+	from := now.AddDate(0, 0, -30)
+	to := now
+	rows, err := h.repo.GetProjectBreakdown(r.Context(), orgID, from, to)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+		return
+	}
+	if rows == nil {
+		rows = []*domainUsage.UsageSummary{}
+	}
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": rows})
+}

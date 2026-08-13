@@ -3,8 +3,10 @@ package handler
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
@@ -181,6 +183,52 @@ func TestPromptHandlerValidation(t *testing.T) {
 	h.Create(rec2, req2)
 	if res := rec2.Result(); res.StatusCode != http.StatusForbidden {
 		t.Errorf("expected 403 without admin context, got %d", res.StatusCode)
+	}
+}
+
+func TestProjectHandlerValidation(t *testing.T) {
+	h := NewProjectHandler(nil)
+
+	req := httptest.NewRequest("POST", "/api/v1/projects", bytes.NewReader([]byte("{}")))
+	rec := httptest.NewRecorder()
+	h.Create(rec, req)
+	if res := rec.Result(); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing name, got %d", res.StatusCode)
+	}
+
+	req2 := httptest.NewRequest("POST", "/api/v1/projects", bytes.NewReader([]byte(`{"name":"search"}`)))
+	rec2 := httptest.NewRecorder()
+	h.Create(rec2, req2)
+	if res := rec2.Result(); res.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 without admin context, got %d", res.StatusCode)
+	}
+}
+
+func TestAuditExport_RequiresPlatformAdmin(t *testing.T) {
+	h := NewAuditHandler(nil)
+
+	req := httptest.NewRequest("GET", "/api/v1/audit/export", nil)
+	rec := httptest.NewRecorder()
+	h.Export(rec, req)
+	if res := rec.Result(); res.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 without platform admin, got %d", res.StatusCode)
+	}
+
+	req2 := httptest.NewRequest("GET", "/api/v1/audit/export", nil)
+	ctx := gwMiddleware.WithAdminOrgAccess(context.Background(), nil, true)
+	rec2 := httptest.NewRecorder()
+	h.Export(rec2, req2.WithContext(ctx))
+	res := rec2.Result()
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for platform admin, got %d", res.StatusCode)
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "text/csv") {
+		t.Errorf("expected csv content type, got %q", ct)
+	}
+	body, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(body), "created_at,actor_user_id") {
+		t.Errorf("expected csv header row, got %q", string(body))
 	}
 }
 

@@ -23,6 +23,7 @@ func NewAPIKeyHandler(repo *postgres.APIKeyRepository) *APIKeyHandler {
 type createAPIKeyRequest struct {
 	OrgID            string   `json:"organization_id"`
 	AppID            *string  `json:"application_id,omitempty"`
+	ProjectID        *string  `json:"project_id,omitempty"`
 	Name             string   `json:"name"`
 	KeyPrefix        string   `json:"key_prefix,omitempty"`
 	MonthlyBudgetUSD *float64 `json:"monthly_budget_usd,omitempty"`
@@ -67,6 +68,7 @@ func (h *APIKeyHandler) Create(w http.ResponseWriter, r *http.Request) {
 	keyEntity := &domainAPIKey.APIKey{
 		OrgID:            req.OrgID,
 		AppID:            req.AppID,
+		ProjectID:        req.ProjectID,
 		Name:             req.Name,
 		KeyPrefix:        prefix,
 		KeyHash:          keyHash,
@@ -142,6 +144,7 @@ func (h *APIKeyHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 type updateAPIKeyRequest struct {
 	Name             string   `json:"name,omitempty"`
 	MonthlyBudgetUSD *float64 `json:"monthly_budget_usd,omitempty"`
+	ProjectID        *string  `json:"project_id,omitempty"`
 }
 
 func (h *APIKeyHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +177,7 @@ func (h *APIKeyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
 		return
 	}
-	updated := &domainAPIKey.APIKey{ID: id, Name: req.Name, MonthlyBudgetUSD: req.MonthlyBudgetUSD}
+	updated := &domainAPIKey.APIKey{ID: id, Name: req.Name, MonthlyBudgetUSD: req.MonthlyBudgetUSD, ProjectID: req.ProjectID}
 	if err := h.repo.Update(r.Context(), updated); err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "update_failed")
 		return

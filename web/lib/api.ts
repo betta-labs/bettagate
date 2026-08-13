@@ -30,7 +30,8 @@ export interface Provider {
     | 'ollama'
     | 'yi'
     | 'baichuan'
-    | 'hunyuan';
+    | 'hunyuan'
+    | 'vertexai';
   base_url: string;
   status: 'active' | 'disabled' | 'unhealthy';
   created_at: string;
@@ -222,6 +223,16 @@ export interface PromptVersion {
   created_at: string;
 }
 
+export interface Project {
+  id: string;
+  organization_id: string;
+  name: string;
+  type?: string;
+  description?: string;
+  status: string;
+  created_at: string;
+}
+
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
 
 export const api = {
@@ -293,6 +304,13 @@ export const api = {
   getPromptVersions: (id: string) => request<{ data: PromptVersion[] }>(`/prompts/${id}/versions`).then(r => r.data || []),
   addPromptVersion: (id: string, v: { template: string; variables?: string[] }) =>
     request<PromptVersion>(`/prompts/${id}/versions`, { method: 'POST', body: JSON.stringify(v) }),
+
+  // Projects (team-level attribution)
+  getProjects: () => request<{ data: Project[] }>('/projects').then(r => r.data || []),
+  createProject: (p: { name: string; type?: string; description?: string }) =>
+    request<Project>('/projects', { method: 'POST', body: JSON.stringify(p) }),
+  deleteProject: (id: string) => request<{ status: string }>(`/projects/${id}`, { method: 'DELETE' }),
+  getProjectUsageBreakdown: () => request<{ data: AppUsageSummary[] }>('/usage/projects?organization_id=*').then(r => r.data || []),
 
   // Usage & Logs
   getUsageSummary: () => request<UsageSummary>('/usage/summary?organization_id=*'),

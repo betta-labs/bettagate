@@ -17,4 +17,7 @@
 - `GET /api/v1/usage/summary`: Query usage and cost reports.
 - `GET/PUT/DELETE /api/v1/budgets`: Monthly budget quota configuration.
 - `GET/PUT/DELETE /api/v1/routing/rules/{id}`: Routing rule inspection/update/deletion (hot reload).
+- `GET/POST /api/v1/projects`、`GET/PUT/DELETE /api/v1/projects/{id}`: Team-level project grouping; API keys bind via `project_id`.
+- `GET /api/v1/usage/projects`: Per-project usage/cost rollups.
+- `GET /api/v1/audit/export`: Platform-admin CSV export of the admin audit trail.
 - Management routes require `Authorization: Bearer <BG_ADMIN_TOKEN>` or an SSO session cookie; mutating routes require the `admin` role (viewer is read-only).
