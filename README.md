@@ -208,6 +208,7 @@ The full PRD is in [`docs/PRD.md`](docs/PRD.md).
 ## License
 
 BettaGate is licensed under the [Apache License 2.0](LICENSE).
+Attribution and copyright notices are maintained in [`NOTICE`](NOTICE).
 
 Third-party libraries and components retain their own licenses (see
 [`go.mod`](go.mod) and [`web/package-lock.json`](web/package-lock.json)).

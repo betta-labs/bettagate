@@ -177,6 +177,7 @@ BettaGate 的北极星是*企业 AI 的控制层*，但 v0.1 保持克制：**�
 ## 许可证
 
 BettaGate 采用 [Apache License 2.0](LICENSE) 开源。
+版权与署名信息见 [`NOTICE`](NOTICE)。
 
 第三方依赖保留各自的许可证（见 [`go.mod`](go.mod) 与
 [`web/package-lock.json`](web/package-lock.json)）。
