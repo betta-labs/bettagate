@@ -19,7 +19,12 @@ type ProviderRepository struct {
 	masterSecret string
 }
 
+const defaultMasterSecret = "bettagate-default-master-secret-32bytes"
+
 func NewProviderRepository(pool *pgxpool.Pool, masterSecret string) *ProviderRepository {
+	if masterSecret == "" {
+		masterSecret = defaultMasterSecret
+	}
 	return &ProviderRepository{
 		pool:         pool,
 		masterSecret: masterSecret,

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	domainProvider "github.com/betta-labs/bettagate/internal/domain/provider"
@@ -92,7 +93,8 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.repo.SaveCredential(r.Context(), p.ID, req.APIKey); err != nil {
-		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", "failed to encrypt and save provider credential", "credential_failed")
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error",
+			fmt.Sprintf("failed to encrypt and save provider credential: %v", err), "credential_failed")
 		return
 	}
 
