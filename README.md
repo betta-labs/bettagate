@@ -204,3 +204,10 @@ detailed, maintained gap analysis against One-API / Portkey / TokenHub lives in
 - SAML/SCIM and compliance artifacts (SOC 2 / GDPR)
 
 The full PRD is in [`docs/PRD.md`](docs/PRD.md).
+
+## License
+
+BettaGate is licensed under the [Apache License 2.0](LICENSE).
+
+Third-party libraries and components retain their own licenses (see
+[`go.mod`](go.mod) and [`web/package-lock.json`](web/package-lock.json)).
