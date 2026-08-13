@@ -265,6 +265,44 @@ func (r *UsageRepository) GetAppBreakdown(ctx context.Context, orgID string, fro
 	return summaries, nil
 }
 
+// GetTimeseries returns per-day usage rollups for an organization.
+func (r *UsageRepository) GetTimeseries(ctx context.Context, orgID string, from, to time.Time) ([]*domainUsage.TimeseriesPoint, error) {
+	whereOrg := `u.organization_id = $1::uuid AND `
+	args := []any{orgID, from, to}
+	if orgID == "" || orgID == "*" {
+		whereOrg = ""
+		args = []any{from, to}
+	}
+	query := `
+		SELECT date_trunc('day', created_at) AS day,
+		       COUNT(*),
+		       COUNT(*) FILTER (WHERE status <> 'success'),
+		       COALESCE(SUM(input_tokens), 0),
+		       COALESCE(SUM(output_tokens), 0),
+		       COALESCE(SUM(total_tokens), 0),
+		       COALESCE(SUM(estimated_cost), 0.0)
+		FROM usage_events u
+		WHERE ` + whereOrg + `created_at >= $` + fmt.Sprintf("%d", len(args)-1) + ` AND created_at <= $` + fmt.Sprintf("%d", len(args)) + `
+		GROUP BY 1
+		ORDER BY 1
+	`
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("usage: timeseries failed: %w", err)
+	}
+	defer rows.Close()
+
+	var points []*domainUsage.TimeseriesPoint
+	for rows.Next() {
+		var p domainUsage.TimeseriesPoint
+		if err := rows.Scan(&p.Day, &p.Requests, &p.Errors, &p.PromptTokens, &p.CompletionTokens, &p.TotalTokens, &p.Cost); err != nil {
+			return nil, fmt.Errorf("usage: scan timeseries: %w", err)
+		}
+		points = append(points, &p)
+	}
+	return points, nil
+}
+
 func (r *UsageRepository) ListEvents(ctx context.Context, limit int) ([]*domainUsage.UsageEvent, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50

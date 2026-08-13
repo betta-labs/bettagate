@@ -20,6 +20,7 @@ import (
 	"github.com/betta-labs/bettagate/internal/cache"
 	"github.com/betta-labs/bettagate/internal/config"
 	domainAudit "github.com/betta-labs/bettagate/internal/domain/audit"
+	domainPrompt "github.com/betta-labs/bettagate/internal/domain/prompt"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
 	gwHandler "github.com/betta-labs/bettagate/internal/gateway/handler"
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
@@ -96,6 +97,7 @@ func New(cfg *config.Config) (*App, error) {
 	var webhookRepo *repoPostgres.WebhookRepository
 	var budgetRepo *repoPostgres.BudgetRepository
 	var auditRepo *repoPostgres.AdminEventRepository
+	var promptRepo *repoPostgres.PromptRepository
 
 	webhookDispatcher := webhook.NewAsyncDispatcher()
 
@@ -112,6 +114,7 @@ func New(cfg *config.Config) (*App, error) {
 		webhookRepo = repoPostgres.NewWebhookRepository(dbPool)
 		budgetRepo = repoPostgres.NewBudgetRepository(dbPool)
 		auditRepo = repoPostgres.NewAdminEventRepository(dbPool)
+		promptRepo = repoPostgres.NewPromptRepository(dbPool)
 
 		eps, _ := webhookRepo.ListAll(context.Background())
 		for _, ep := range eps {
@@ -310,6 +313,13 @@ func New(cfg *config.Config) (*App, error) {
 	// Multi-instance routing hot-reload (PG LISTEN/NOTIFY).
 	startRoutingWatcher(context.Background(), dbPool, routingRepo, resolver, log)
 
+	// Prompt template injection (X-BettaGate-Prompt-ID header).
+	if promptRepo != nil {
+		dataPipeline.SetPromptResolver(func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error) {
+			return promptRepo.GetByID(ctx, promptID)
+		})
+	}
+
 	// --- Start Async Usage Event Consumer Worker ---
 	go func() {
 		for ev := range usageChan {
@@ -351,8 +361,25 @@ func New(cfg *config.Config) (*App, error) {
 		circuitBreakers.SetStateStore(redisStore)
 	}
 
-	// --- Semantic response cache (optional, Portkey-style cost/latency lever) ---
+	// --- Response cache (exact-match always; semantic optional) ---
 	if os.Getenv("BG_CACHE_ENABLED") == "true" {
+		ttl := cache.DefaultTTL
+		if v := os.Getenv("BG_CACHE_TTL"); v != "" {
+			if d, parseErr := time.ParseDuration(v); parseErr == nil {
+				ttl = d
+			}
+		}
+		threshold := cache.DefaultThreshold
+		if v := os.Getenv("BG_CACHE_SIMILARITY_THRESHOLD"); v != "" {
+			if f, parseErr := strconv.ParseFloat(v, 64); parseErr == nil {
+				threshold = f
+			}
+		}
+
+		// Deterministic exact-match layer: no embedding required.
+		exactCache := cache.NewExactCache(cache.DefaultMaxEntries)
+		dataPipeline.SetExactCache(exactCache, ttl)
+
 		embedModel := os.Getenv("BG_CACHE_EMBEDDING_MODEL")
 		embedBase := os.Getenv("BG_CACHE_EMBEDDING_BASE_URL")
 		embedKey := os.Getenv("BG_CACHE_EMBEDDING_API_KEY")
@@ -380,19 +407,6 @@ func New(cfg *config.Config) (*App, error) {
 				cacheStoreKind = "redis"
 			}
 
-			threshold := cache.DefaultThreshold
-			if v := os.Getenv("BG_CACHE_SIMILARITY_THRESHOLD"); v != "" {
-				if f, parseErr := strconv.ParseFloat(v, 64); parseErr == nil {
-					threshold = f
-				}
-			}
-			ttl := cache.DefaultTTL
-			if v := os.Getenv("BG_CACHE_TTL"); v != "" {
-				if d, parseErr := time.ParseDuration(v); parseErr == nil {
-					ttl = d
-				}
-			}
-
 			dataPipeline.SetCache(cache.NewSemanticCache(embedder, cacheStore, threshold, ttl))
 			log.Info("semantic cache enabled",
 				logger.String("embedding_model", embedModel),
@@ -400,7 +414,7 @@ func New(cfg *config.Config) (*App, error) {
 				logger.String("store", cacheStoreKind),
 			)
 		} else {
-			log.Warn("BG_CACHE_ENABLED=true but BG_CACHE_EMBEDDING_MODEL/BASE_URL/API_KEY are not fully configured; semantic cache disabled")
+			log.Info("exact-match cache enabled; semantic cache disabled (BG_CACHE_EMBEDDING_MODEL/BASE_URL/API_KEY not configured)")
 		}
 	}
 
@@ -591,6 +605,7 @@ func New(cfg *config.Config) (*App, error) {
 			webhookH := serverHandler.NewWebhookHandler(webhookRepo, webhookDispatcher)
 			budgetH := serverHandler.NewBudgetHandler(budgetRepo, invalidateBudgetCache)
 			auditH := serverHandler.NewAuditHandler(auditRepo)
+			promptH := serverHandler.NewPromptHandler(promptRepo)
 
 			// Protected management routes.
 			r.Group(func(r chi.Router) {
@@ -665,12 +680,22 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/usage/summary", usageH.GetSummary)
 				r.Get("/usage/requests", usageH.GetEvents)
 				r.Get("/usage/apps", usageH.GetAppBreakdown)
+				r.Get("/usage/timeseries", usageH.GetTimeseries)
 
 				r.Get("/budgets", budgetH.Get)
 				r.Put("/budgets", budgetH.Upsert)
 				r.Delete("/budgets", budgetH.Delete)
 
 				r.Get("/audit/events", auditH.List)
+
+				r.Get("/prompts", promptH.List)
+				r.Post("/prompts", promptH.Create)
+				r.Get("/prompts/{id}", promptH.GetByID)
+				r.Put("/prompts/{id}", promptH.Update)
+				r.Delete("/prompts/{id}", promptH.Delete)
+				r.Get("/prompts/{id}/versions", promptH.ListVersions)
+				r.Post("/prompts/{id}/versions", promptH.AddVersion)
+				r.Get("/prompts/{id}/versions/{version}", promptH.GetVersion)
 			})
 		}
 	})

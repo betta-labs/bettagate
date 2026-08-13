@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/betta-labs/bettagate/internal/cache"
+	domainPrompt "github.com/betta-labs/bettagate/internal/domain/prompt"
 	domainRouting "github.com/betta-labs/bettagate/internal/domain/routing"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
 	"github.com/betta-labs/bettagate/internal/observability"
@@ -141,6 +142,52 @@ func TestPipeline_SemanticCacheSkipsNonDeterministic(t *testing.T) {
 	}
 }
 
+func TestPipeline_ExactCacheHitSkipsProviderAndEmbedding(t *testing.T) {
+	pipeline, usageChan, capProv := newTestPipeline(nil)
+
+	embedCalls := 0
+	embedder := cache.EmbedderFunc(func(_ context.Context, text string) ([]float32, error) {
+		embedCalls++
+		return []float32{1, 0, 0}, nil
+	})
+	pipeline.SetCache(cache.NewSemanticCache(embedder, cache.NewMemoryStore(10), 0.99, time.Minute))
+	pipeline.SetExactCache(cache.NewExactCache(10), time.Minute)
+
+	req := &provider.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "exact match me"}},
+	}
+	pCtx := &PipelineContext{OrgID: "org-corp-1", RequestID: "req-exact-1"}
+
+	if _, err := pipeline.ExecuteChat(context.Background(), pCtx, req); err != nil {
+		t.Fatalf("first execution failed: %v", err)
+	}
+	if capProv.calls.Load() != 1 || embedCalls != 1 {
+		t.Fatalf("expected 1 provider call and 1 embedding on miss, got %d/%d", capProv.calls.Load(), embedCalls)
+	}
+
+	if _, err := pipeline.ExecuteChat(context.Background(), pCtx, req); err != nil {
+		t.Fatalf("second execution failed: %v", err)
+	}
+	if capProv.calls.Load() != 1 {
+		t.Errorf("exact hit must skip provider, got %d calls", capProv.calls.Load())
+	}
+	if embedCalls != 1 {
+		t.Errorf("exact hit must skip embedding, got %d calls", embedCalls)
+	}
+
+	// Drain the miss event, then verify the hit event marks cache_type=exact.
+	<-usageChan
+	select {
+	case evt := <-usageChan:
+		if evt.Metadata == nil || evt.Metadata["cache_type"] != "exact" {
+			t.Errorf("expected cache_type=exact on hit event, got %+v", evt.Metadata)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("timeout waiting for exact hit usage event")
+	}
+}
+
 func TestPipeline_ConditionalRoutingSelectsMatchingTarget(t *testing.T) {
 	// Two providers: capProv (standard tier) and altProv (gold tier).
 	capProv := &capturingProvider{}
@@ -196,6 +243,54 @@ func TestPipeline_ConditionalRoutingSelectsMatchingTarget(t *testing.T) {
 	}
 	if capProv.calls.Load() != 1 {
 		t.Errorf("expected stable provider to be called for standard, got %d calls", capProv.calls.Load())
+	}
+}
+
+func TestPipeline_PromptInjection(t *testing.T) {
+	pipeline, _, capProv := newTestPipeline(nil)
+	pipeline.SetPromptResolver(func(_ context.Context, promptID string) (*domainPrompt.Prompt, error) {
+		if promptID != "prompt-1" {
+			return nil, nil
+		}
+		return &domainPrompt.Prompt{
+			ID:       "prompt-1",
+			Template: "You are {{role}} answering {{topic}}.",
+		}, nil
+	})
+
+	req := &provider.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "hello"}},
+	}
+	_, err := pipeline.ExecuteChat(context.Background(), &PipelineContext{
+		OrgID:    "org-corp-1",
+		Metadata: map[string]string{"prompt": "prompt-1", "prompt_variables": `{"role":"expert","topic":"physics"}`},
+	}, req)
+	if err != nil {
+		t.Fatalf("execution failed: %v", err)
+	}
+
+	forwarded := capProv.LastRequest()
+	if forwarded == nil || len(forwarded.Messages) != 2 {
+		t.Fatalf("expected system prompt + user message, got %d messages", len(forwarded.Messages))
+	}
+	if forwarded.Messages[0].Role != "system" || forwarded.Messages[0].Content != "You are expert answering physics." {
+		t.Errorf("prompt not injected: %+v", forwarded.Messages[0])
+	}
+}
+
+func TestPipeline_PromptInjectionMissingVariable(t *testing.T) {
+	pipeline, _, _ := newTestPipeline(nil)
+	pipeline.SetPromptResolver(func(_ context.Context, promptID string) (*domainPrompt.Prompt, error) {
+		return &domainPrompt.Prompt{ID: "p", Template: "Hi {{name}}"}, nil
+	})
+
+	_, err := pipeline.ExecuteChat(context.Background(), &PipelineContext{
+		OrgID:    "org-corp-1",
+		Metadata: map[string]string{"prompt": "p"},
+	}, &provider.ChatRequest{Model: "gpt-4o", Messages: []provider.ChatMessage{{Role: "user", Content: "x"}}})
+	if err == nil {
+		t.Fatal("expected render error for missing variable")
 	}
 }
 

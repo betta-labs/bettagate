@@ -1,26 +1,29 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { api, Provider, UsageSummary, UsageEvent } from '../lib/api';
+import { api, Provider, UsageSummary, UsageEvent, TimeseriesPoint } from '../lib/api';
 import { Activity, Server, KeyRound, DollarSign, ArrowUpRight, Zap, RefreshCw } from 'lucide-react';
 
 export default function OverviewPage() {
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [recentEvents, setRecentEvents] = useState<UsageEvent[]>([]);
+  const [timeseries, setTimeseries] = useState<TimeseriesPoint[]>([]);
   const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [sumRes, provRes, logsRes] = await Promise.all([
+      const [sumRes, provRes, logsRes, tsRes] = await Promise.all([
         api.getUsageSummary().catch(() => null),
         api.getProviders().catch(() => []),
         api.getRequestLogs(10).catch(() => []),
+        api.getUsageTimeseries(14).catch(() => []),
       ]);
       setSummary(sumRes);
       setProviders(provRes);
       setRecentEvents(logsRes);
+      setTimeseries(tsRes);
     } catch (err) {
       console.error(err);
     } finally {
@@ -164,6 +167,55 @@ export default function OverviewPage() {
                   <span className={`badge badge-${p.status}`}>{p.status}</span>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+
+        {/* Usage Trends */}
+        <div className="glass-card" style={{ marginBottom: '1.5rem' }}>
+          <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border)' }}>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Usage Trends (14d)</h3>
+          </div>
+          {timeseries.length === 0 ? (
+            <p style={{ color: 'var(--text-dim)', padding: '2rem', textAlign: 'center' }}>No usage data yet.</p>
+          ) : (
+            <div style={{ padding: '1.25rem 1.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: '4px', height: '140px' }}>
+                {timeseries.map((p) => {
+                  const maxReq = Math.max(...timeseries.map((x) => x.requests), 1);
+                  const h = Math.max(4, (p.requests / maxReq) * 130);
+                  const errRate = p.requests > 0 ? (p.errors / p.requests) * 100 : 0;
+                  return (
+                    <div key={p.day} style={{ flex: 1, textAlign: 'center' }} title={`${new Date(p.day).toLocaleDateString()}: ${p.requests} req, $${p.cost.toFixed(2)}, ${errRate.toFixed(0)}% errors`}>
+                      <div style={{ height: `${h}px`, borderRadius: '4px 4px 0 0', background: errRate > 5 ? 'linear-gradient(180deg,#f87171,#7f1d1d)' : 'linear-gradient(180deg,#60a5fa,#1d4ed8)' }} />
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.5rem' }}>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{new Date(timeseries[0].day).toLocaleDateString()}</span>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-dim)' }}>{new Date(timeseries[timeseries.length - 1].day).toLocaleDateString()}</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginTop: '1rem' }}>
+                <div>
+                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Total Requests</p>
+                  <p style={{ fontWeight: 700 }}>{timeseries.reduce((s, p) => s + p.requests, 0).toLocaleString()}</p>
+                </div>
+                <div>
+                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Cost</p>
+                  <p style={{ fontWeight: 700, color: '#fbbf24' }}>${timeseries.reduce((s, p) => s + p.cost, 0).toFixed(2)}</p>
+                </div>
+                <div>
+                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Error Rate</p>
+                  <p style={{ fontWeight: 700, color: '#f87171' }}>
+                    {(() => {
+                      const r = timeseries.reduce((s, p) => s + p.requests, 0);
+                      const e = timeseries.reduce((s, p) => s + p.errors, 0);
+                      return r ? `${((e / r) * 100).toFixed(1)}%` : '0%';
+                    })()}
+                  </p>
+                </div>
+              </div>
             </div>
           )}
         </div>

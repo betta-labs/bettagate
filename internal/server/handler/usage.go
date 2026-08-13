@@ -130,3 +130,40 @@ func (h *UsageHandler) GetAppBreakdown(w http.ResponseWriter, r *http.Request) {
 	}
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": rows})
 }
+
+func (h *UsageHandler) GetTimeseries(w http.ResponseWriter, r *http.Request) {
+	orgID := r.URL.Query().Get("organization_id")
+	if orgID != "" && orgID != "*" && !gwMiddleware.OrgAllowed(r.Context(), orgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have access to this organization", "forbidden")
+		return
+	}
+	if h.repo == nil {
+		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainUsage.TimeseriesPoint{}})
+		return
+	}
+
+	now := time.Now()
+	from := now.AddDate(0, 0, -30)
+	to := now
+	if v := r.URL.Query().Get("from"); v != "" {
+		if parsed, err := time.Parse(time.RFC3339, v); err == nil {
+			from = parsed
+		}
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		if parsed, err := time.Parse(time.RFC3339, v); err == nil {
+			to = parsed
+		}
+	}
+
+	points, err := h.repo.GetTimeseries(r.Context(), orgID, from, to)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+		return
+	}
+	if points == nil {
+		points = []*domainUsage.TimeseriesPoint{}
+	}
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": points})
+}

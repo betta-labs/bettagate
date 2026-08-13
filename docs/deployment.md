@@ -84,6 +84,34 @@ replaced with the resolved upstream id:
 
 Streaming responses are copied through as-is.
 
+## Prompt Templates
+
+Versioned prompt templates can be injected at request time (variables use
+`{{name}}` placeholders; missing variables return an explicit error):
+
+```bash
+curl -X POST http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-..." \
+  -H "Content-Type: application/json" \
+  -H "X-BettaGate-Prompt-ID: <prompt-id>" \
+  -H 'X-BettaGate-Prompt-Variables: {"topic":"physics"}' \
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"explain it"}]}'
+```
+
+Manage prompts via `/api/v1/prompts` (create, list, get, update, delete) and
+`/api/v1/prompts/{id}/versions` (list, add immutable version snapshots).
+
+## Caching Layers
+
+- **Exact-match cache** (enabled by `BG_CACHE_ENABLED=true`, no embedding
+  needed): identical requests (org + model + messages fingerprint) are served
+  from memory.
+- **Semantic cache** (requires `BG_CACHE_EMBEDDING_MODEL/BASE_URL/API_KEY`):
+  cosine-similarity layer checked after the exact cache.
+
+Usage events mark `metadata.cache_type=exact|semantic` and the
+`/api/v1/usage/timeseries` endpoint powers the 14-day usage/error dashboard.
+
 ## Semantic Cache
 
 The gateway can serve semantically similar requests from a response cache

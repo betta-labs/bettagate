@@ -37,6 +37,17 @@ type UsageSummary struct {
 	TotalCost             float64   `json:"total_cost"`
 }
 
+// TimeseriesPoint is a per-day usage/cost/error rollup for dashboard charts.
+type TimeseriesPoint struct {
+	Day              time.Time `json:"day"`
+	Requests         int64     `json:"requests"`
+	Errors           int64     `json:"errors"`
+	PromptTokens     int64     `json:"prompt_tokens"`
+	CompletionTokens int64     `json:"completion_tokens"`
+	TotalTokens      int64     `json:"total_tokens"`
+	Cost             float64   `json:"cost"`
+}
+
 func CalculateCost(inputTokens, outputTokens int, inputPrice1M, outputPrice1M float64) float64 {
 	inputCost := (float64(inputTokens) / 1_000_000.0) * inputPrice1M
 	outputCost := (float64(outputTokens) / 1_000_000.0) * outputPrice1M

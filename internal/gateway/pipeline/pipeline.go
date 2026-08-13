@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/betta-labs/bettagate/internal/cache"
+	domainPrompt "github.com/betta-labs/bettagate/internal/domain/prompt"
 	"github.com/betta-labs/bettagate/internal/domain/usage"
 	"github.com/betta-labs/bettagate/internal/gateway/guardrail"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
@@ -35,6 +38,9 @@ type DataPipeline struct {
 	usageChan        chan *usage.UsageEvent
 	breakers         *routing.CircuitBreakerRegistry
 	cache            *cache.SemanticCache
+	exactCache       *cache.ExactCache
+	exactTTL         time.Duration
+	promptResolver   func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error)
 	wrrSelector      *routing.SmoothWeightedSelector
 	prioritySelector *routing.PrioritySelector
 }
@@ -183,6 +189,19 @@ func (p *DataPipeline) SetCache(c *cache.SemanticCache) {
 	p.cache = c
 }
 
+// SetExactCache enables the deterministic exact-match cache (checked before
+// the semantic cache; no embedding cost).
+func (p *DataPipeline) SetExactCache(c *cache.ExactCache, ttl time.Duration) {
+	p.exactCache = c
+	p.exactTTL = ttl
+}
+
+// SetPromptResolver enables prompt template injection via the
+// X-BettaGate-Prompt-ID header (rendered with X-BettaGate-Prompt-Variables).
+func (p *DataPipeline) SetPromptResolver(resolver func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error)) {
+	p.promptResolver = resolver
+}
+
 // cacheModelKey scopes cached responses to (organization, client model) so
 // different orgs with different providers never share responses.
 func (p *DataPipeline) cacheModelKey(orgID, model string) string {
@@ -232,6 +251,43 @@ func (p *DataPipeline) cacheText(msgs []provider.ChatMessage) (string, bool) {
 	return "", false
 }
 
+// exactCacheKey fingerprints (org, model, anonymized messages) for the
+// deterministic cache.
+func (p *DataPipeline) exactCacheKey(orgID, model string, msgs []provider.ChatMessage) string {
+	raw, _ := json.Marshal(msgs)
+	sum := sha256.Sum256([]byte(orgID + "|" + model + "|" + string(raw)))
+	return hex.EncodeToString(sum[:])
+}
+
+// injectPrompt prepends a rendered prompt template as a system message when
+// the request metadata references one. The original request is not mutated.
+func (p *DataPipeline) injectPrompt(ctx context.Context, pCtx *PipelineContext, msgs []provider.ChatMessage) ([]provider.ChatMessage, error) {
+	if p.promptResolver == nil || pCtx == nil {
+		return msgs, nil
+	}
+	promptID := pCtx.Metadata["prompt"]
+	if promptID == "" {
+		return msgs, nil
+	}
+	prompt, err := p.promptResolver(ctx, promptID)
+	if err != nil || prompt == nil {
+		return nil, fmt.Errorf("prompt %q not found", promptID)
+	}
+	vars := map[string]string{}
+	if raw := pCtx.Metadata["prompt_variables"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &vars); err != nil {
+			return nil, fmt.Errorf("invalid prompt variables JSON: %w", err)
+		}
+	}
+	rendered, err := domainPrompt.Render(prompt.Template, vars)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]provider.ChatMessage, 0, len(msgs)+1)
+	out = append(out, provider.ChatMessage{Role: "system", Content: rendered})
+	return append(out, msgs...), nil
+}
+
 type PipelineContext struct {
 	OrgID     string
 	AppID     *string
@@ -247,11 +303,16 @@ func (p *DataPipeline) resolveRoute(ctx context.Context, pCtx *PipelineContext, 
 	if p.resolver == nil {
 		return nil, normalize.ErrModelNotFound
 	}
-	route, err := p.resolver.ResolveWithMetadata(ctx, pCtx.OrgID, model, pCtx.Metadata)
+	rctx, _ := observability.StartSpan(ctx, "gateway.route_resolution")
+	route, err := p.resolver.ResolveWithMetadata(rctx, pCtx.OrgID, model, pCtx.Metadata)
 	if err != nil {
+		observability.EndSpanWithError(rctx, err)
 		p.metrics.RecordRequest("unknown", model, "404", "model_not_found")
 		return nil, err
 	}
+	observability.SetSpanAttribute(rctx, "strategy", string(route.Strategy))
+	observability.SetSpanAttribute(rctx, "targets", len(route.Targets))
+	observability.EndSpan(rctx)
 	if len(route.Targets) == 0 {
 		p.metrics.RecordRequest("unknown", model, "502", "no_healthy_upstream")
 		return nil, normalize.ErrNoHealthyUpstream
@@ -288,15 +349,26 @@ func (p *DataPipeline) ExecuteChat(
 		return nil, normalize.ErrMissingModel
 	}
 
+	msgs, pErr := p.injectPrompt(ctx, pCtx, req.Messages)
+	if pErr != nil {
+		gwErr := normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "prompt_render_failed", pErr.Error(), nil)
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, gwErr, time.Since(start).Milliseconds())
+		return nil, gwErr
+	}
+
 	p.metrics.IncActiveRequests("gateway", req.Model)
 	defer p.metrics.DecActiveRequests("gateway", req.Model)
 
 	// Step 2: Guardrail & PII Validation (preserves tool calls / parts / reasoning)
-	anonymizedMsgs, piiSessions, err := p.sanitizeMessages(ctx, req.Messages)
-	if err != nil {
-		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
-		return nil, err
+	gctx, _ := observability.StartSpan(ctx, "gateway.guardrail")
+	anonymizedMsgs, piiSessions, gErr := p.sanitizeMessages(gctx, msgs)
+	if gErr != nil {
+		observability.EndSpanWithError(gctx, gErr)
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, gErr, time.Since(start).Milliseconds())
+		return nil, gErr
 	}
+	observability.SetSpanAttribute(gctx, "messages", len(msgs))
+	observability.EndSpan(gctx)
 
 	baseReq := *req
 	baseReq.Messages = anonymizedMsgs
@@ -314,36 +386,28 @@ func (p *DataPipeline) ExecuteChat(
 
 	var lastErr error
 
-	// Step 3b: Semantic cache lookup (non-streaming deterministic requests).
+	// Step 3b: Cache lookup (exact-match first, then semantic).
 	var cacheQ *cache.Query
-	if p.cache != nil {
-		if text, ok := p.cacheText(baseReq.Messages); ok && p.cacheable(req, piiSessions) {
-			cacheQ = p.cache.Begin(ctx, text)
-			if payload, hit, cErr := cacheQ.Get(p.cacheModelKey(pCtx.OrgID, req.Model)); cErr == nil && hit {
-				var cached provider.ChatResponse
-				if err := json.Unmarshal(payload, &cached); err == nil && len(cached.Choices) > 0 {
-					p.metrics.RecordCacheHit(req.Model)
-					latencyMs := time.Since(start).Milliseconds()
-					target := route.Targets[0]
-					p.emitUsageEvent(&usage.UsageEvent{
-						RequestID:      pCtx.RequestID,
-						OrgID:          pCtx.OrgID,
-						APIKeyID:       pCtx.APIKeyID,
-						AppID:          pCtx.AppID,
-						ProviderID:     &target.ProviderID,
-						ModelID:        &target.ModelID,
-						InputTokens:    cached.Usage.PromptTokens,
-						OutputTokens:   cached.Usage.CompletionTokens,
-						TotalTokens:    cached.Usage.TotalTokens,
-						UsageAvailable: true,
-						EstimatedCost:  p.estimateCost(ctx, target.ModelID, cached.Usage.PromptTokens, cached.Usage.CompletionTokens),
-						LatencyMs:      &latencyMs,
-						Status:         "success",
-						Currency:       "USD",
-						Metadata:       map[string]any{"cache_hit": true, "cache_tokens": cached.Usage.TotalTokens},
-						CreatedAt:      time.Now(),
-					})
-					return &cached, nil
+	exactKey := ""
+	if p.cache != nil || p.exactCache != nil {
+		if _, ok := p.cacheText(baseReq.Messages); ok && p.cacheable(req, piiSessions) {
+			if p.exactCache != nil {
+				exactKey = p.exactCacheKey(pCtx.OrgID, req.Model, baseReq.Messages)
+				if payload, hit := p.exactCache.Get(exactKey); hit {
+					var cached provider.ChatResponse
+					if err := json.Unmarshal(payload, &cached); err == nil && len(cached.Choices) > 0 {
+						return p.serveCachedResponse(ctx, pCtx, route, &cached, "exact", start), nil
+					}
+				}
+			}
+			if p.cache != nil {
+				text, _ := p.cacheText(baseReq.Messages)
+				cacheQ = p.cache.Begin(ctx, text)
+				if payload, hit, cErr := cacheQ.Get(p.cacheModelKey(pCtx.OrgID, req.Model)); cErr == nil && hit {
+					var cached provider.ChatResponse
+					if err := json.Unmarshal(payload, &cached); err == nil && len(cached.Choices) > 0 {
+						return p.serveCachedResponse(ctx, pCtx, route, &cached, "semantic", start), nil
+					}
 				}
 			}
 		}
@@ -353,6 +417,7 @@ func (p *DataPipeline) ExecuteChat(
 	for targetIdx, target := range p.getOrderedTargets(route) {
 		// Check circuit breaker
 		if !p.breakers.Get(target.ProviderID).IsAvailable() {
+			observability.AddSpanEvent(ctx, "circuit_breaker_open", map[string]string{"provider": target.ProviderID})
 			continue
 		}
 
@@ -375,12 +440,20 @@ func (p *DataPipeline) ExecuteChat(
 			if chatErr == nil {
 				// Success! Record circuit success
 				p.breakers.Get(target.ProviderID).RecordSuccess()
+				observability.SetSpanAttribute(ctx, "provider", prov.Name())
+				observability.SetSpanAttribute(ctx, "prompt_tokens", resp.Usage.PromptTokens)
+				observability.SetSpanAttribute(ctx, "completion_tokens", resp.Usage.CompletionTokens)
 
 				// Store the response in the semantic cache (best-effort).
 				if cacheQ != nil {
 					p.metrics.RecordCacheMiss(req.Model)
 					if payload, mErr := json.Marshal(resp); mErr == nil {
 						_ = cacheQ.Put(p.cacheModelKey(pCtx.OrgID, req.Model), payload)
+					}
+				}
+				if exactKey != "" && p.exactCache != nil {
+					if payload, mErr := json.Marshal(resp); mErr == nil {
+						p.exactCache.Put(exactKey, payload, p.exactTTL)
 					}
 				}
 
@@ -422,6 +495,9 @@ func (p *DataPipeline) ExecuteChat(
 			p.breakers.Get(target.ProviderID).RecordFailure(statusCode)
 			p.metrics.RecordRequest(prov.Name(), req.Model, fmt.Sprintf("%d", statusCode), "upstream_error")
 			lastErr = chatErr
+			observability.AddSpanEvent(ctx, "failover_triggered", map[string]string{
+				"provider": target.ProviderID, "status": fmt.Sprintf("%d", statusCode),
+			})
 
 			// If error is permanent (400, 403, 404, 413), DO NOT retry or failover — return immediately
 			if !routing.IsFailoverable(statusCode) {
@@ -471,12 +547,23 @@ func (p *DataPipeline) ExecuteChatStream(
 		return nil, normalize.ErrMissingModel
 	}
 
-	// Step 2: Guardrail & PII Validation (streaming path — same protection as non-streaming)
-	anonymizedMsgs, piiSessions, err := p.sanitizeMessages(ctx, req.Messages)
-	if err != nil {
-		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
-		return nil, err
+	msgs, pErr := p.injectPrompt(ctx, pCtx, req.Messages)
+	if pErr != nil {
+		gwErr := normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "prompt_render_failed", pErr.Error(), nil)
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, gwErr, time.Since(start).Milliseconds())
+		return nil, gwErr
 	}
+
+	// Step 2: Guardrail & PII Validation (streaming path — same protection as non-streaming)
+	gctx, _ := observability.StartSpan(ctx, "gateway.guardrail")
+	anonymizedMsgs, piiSessions, gErr := p.sanitizeMessages(gctx, msgs)
+	if gErr != nil {
+		observability.EndSpanWithError(gctx, gErr)
+		p.emitErrorUsageEvent(pCtx, nil, req.Model, gErr, time.Since(start).Milliseconds())
+		return nil, gErr
+	}
+	observability.SetSpanAttribute(gctx, "messages", len(msgs))
+	observability.EndSpan(gctx)
 
 	baseReq := *req
 	baseReq.Messages = anonymizedMsgs
@@ -489,6 +576,9 @@ func (p *DataPipeline) ExecuteChatStream(
 		return nil, err
 	}
 
+	ctx, _ = observability.StartSpan(ctx, "provider_chat_stream_execution")
+	defer observability.EndSpan(ctx)
+
 	var upstreamCh <-chan provider.StreamEvent
 	var activeTarget *routing.RouteTarget
 	var activeProv provider.Provider
@@ -497,6 +587,7 @@ func (p *DataPipeline) ExecuteChatStream(
 	// Try targets until stream connection is successfully established
 	for _, target := range p.getOrderedTargets(route) {
 		if !p.breakers.Get(target.ProviderID).IsAvailable() {
+			observability.AddSpanEvent(ctx, "circuit_breaker_open", map[string]string{"provider": target.ProviderID})
 			continue
 		}
 
@@ -519,6 +610,9 @@ func (p *DataPipeline) ExecuteChatStream(
 			p.breakers.Get(target.ProviderID).RecordFailure(statusCode)
 			p.metrics.RecordRequest(prov.Name(), req.Model, fmt.Sprintf("%d", statusCode), "upstream_error")
 			lastErr = streamErr
+			observability.AddSpanEvent(ctx, "failover_triggered", map[string]string{
+				"provider": target.ProviderID, "status": fmt.Sprintf("%d", statusCode),
+			})
 
 			if !routing.IsFailoverable(statusCode) {
 				p.emitErrorUsageEvent(pCtx, &target, req.Model, streamErr, time.Since(start).Milliseconds())
@@ -533,6 +627,7 @@ func (p *DataPipeline) ExecuteChatStream(
 		targetCopy := target
 		activeTarget = &targetCopy
 		activeProv = prov
+		observability.SetSpanAttribute(ctx, "provider", prov.Name())
 		break
 	}
 
@@ -586,6 +681,8 @@ func (p *DataPipeline) ExecuteChatStream(
 		p.metrics.ObserveLatency(activeProv.Name(), req.Model, "200", float64(latencyMs))
 
 		if finalUsage != nil {
+			observability.SetSpanAttribute(ctx, "prompt_tokens", finalUsage.PromptTokens)
+			observability.SetSpanAttribute(ctx, "completion_tokens", finalUsage.CompletionTokens)
 			p.metrics.AddTokens(activeProv.Name(), req.Model, "prompt", uint64(finalUsage.PromptTokens))
 			p.metrics.AddTokens(activeProv.Name(), req.Model, "completion", uint64(finalUsage.CompletionTokens))
 			p.emitUsageEvent(&usage.UsageEvent{
@@ -667,6 +764,7 @@ func (p *DataPipeline) ExecuteEmbeddings(
 	for _, target := range route.Targets {
 		cb := p.breakers.Get(target.ProviderID)
 		if !cb.IsAvailable() {
+			observability.AddSpanEvent(ctx, "circuit_breaker_open", map[string]string{"provider": target.ProviderID})
 			continue
 		}
 
@@ -690,6 +788,8 @@ func (p *DataPipeline) ExecuteEmbeddings(
 
 			if embErr == nil {
 				cb.RecordSuccess()
+				observability.SetSpanAttribute(ctx, "provider", prov.Name())
+				observability.SetSpanAttribute(ctx, "prompt_tokens", resp.Usage.PromptTokens)
 
 				p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
 				p.metrics.ObserveLatency(prov.Name(), req.Model, "200", float64(latencyMs))
@@ -721,6 +821,9 @@ func (p *DataPipeline) ExecuteEmbeddings(
 			lastErr = embErr
 			statusCode := routing.ExtractStatusCode(embErr)
 			cb.RecordFailure(statusCode)
+			observability.AddSpanEvent(ctx, "failover_triggered", map[string]string{
+				"provider": target.ProviderID, "status": fmt.Sprintf("%d", statusCode),
+			})
 
 			if !routing.IsRetryable(statusCode) || attempt == maxRetries {
 				break
@@ -788,4 +891,31 @@ func (p *DataPipeline) emitErrorUsageEvent(pCtx *PipelineContext, target *routin
 		evt.ModelID = &target.ModelID
 	}
 	p.emitUsageEvent(evt)
+}
+
+// serveCachedResponse emits the cache-hit usage event and returns the cached
+// response (cache_type: "exact" or "semantic").
+func (p *DataPipeline) serveCachedResponse(ctx context.Context, pCtx *PipelineContext, route *routing.ResolvedRoute, cached *provider.ChatResponse, cacheType string, start time.Time) *provider.ChatResponse {
+	p.metrics.RecordCacheHit(cached.Model)
+	latencyMs := time.Since(start).Milliseconds()
+	target := route.Targets[0]
+	p.emitUsageEvent(&usage.UsageEvent{
+		RequestID:      pCtx.RequestID,
+		OrgID:          pCtx.OrgID,
+		APIKeyID:       pCtx.APIKeyID,
+		AppID:          pCtx.AppID,
+		ProviderID:     &target.ProviderID,
+		ModelID:        &target.ModelID,
+		InputTokens:    cached.Usage.PromptTokens,
+		OutputTokens:   cached.Usage.CompletionTokens,
+		TotalTokens:    cached.Usage.TotalTokens,
+		UsageAvailable: true,
+		EstimatedCost:  p.estimateCost(ctx, target.ModelID, cached.Usage.PromptTokens, cached.Usage.CompletionTokens),
+		LatencyMs:      &latencyMs,
+		Status:         "success",
+		Currency:       "USD",
+		Metadata:       map[string]any{"cache_hit": true, "cache_type": cacheType, "cache_tokens": cached.Usage.TotalTokens},
+		CreatedAt:      time.Now(),
+	})
+	return cached
 }

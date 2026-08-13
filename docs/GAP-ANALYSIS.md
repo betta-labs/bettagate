@@ -44,6 +44,11 @@
 | 多实例路由热更新 | ✅ | `routing_rules` 表 INSERT/UPDATE/DELETE 触发 PG NOTIFY（迁移 000011）+ `startRoutingWatcher` LISTEN 订阅并热重载/失效内存路由；handler 与 watcher 共用 `BuildRouteTargets` |
 | 媒体端点 | ✅ | `/v1/images/generations`、`/v1/audio/speech`、`/v1/audio/transcriptions`：可选 `ImageProvider`/`AudioProvider` 接口 + OpenAI 适配器（multipart 转写）+ 管线同模型故障转移与 usage 事件 |
 | 原生协议端点 | ✅ | `/v1/messages`、`/v1/messages/count_tokens`（Anthropic）、`/v1/responses`（OpenAI）原生透传：可选 `RawMessagesProvider`/`RawResponsesProvider`，模型别名注入上游 id，SSE 流透传，走同模型故障转移与 usage 事件 |
+| OTel 埋点深化 | ✅ | guardrail/route 子 span、流式 provider span；provider/usage 属性（model/strategy/targets/tokens）；`circuit_breaker_open`/`failover_triggered` span 事件；`SetSpanAttribute`/`AddSpanEvent` 辅助（内存 exporter 测试） |
+| 条件路由操作符 | ✅ | `condition_rules` 结构化规则（`eq`/`ne`/`in`/`exists`，值支持字符串/列表/CSV，大小写不敏感），与 `conditions` map 并存求交；`BuildRouteTargets`/API/Web 类型透传 |
+| Prompt 管理与版本化 | ✅ | `prompts` + `prompt_versions` 表（迁移 000012，不可变版本快照）；CRUD/版本 API（含 org 读写权限）；管线经 `X-BettaGate-Prompt-ID` + `X-BettaGate-Prompt-Variables` 头渲染 `{{var}}` 并前置 system 消息（缺失变量显式报错）；Web Prompts 页面 |
+| 语义缓存增强（精确匹配） | ✅ | `cache.ExactCache`（确定性 key：org+model+匿名消息指纹，TTL/淘汰）；管线**先精确后语义**，精确命中零嵌入成本；命中事件标注 `cache_type=exact/semantic`；无嵌入配置时仅启用精确缓存 |
+| 分析型 Dashboard | ✅ | `GET /api/v1/usage/timeseries`（按天 requests/tokens/cost/errors，支持跨 org 聚合）；Overview 页新增 14 天用量柱状图（错误率>5% 变红）与请求/成本/错误率汇总 |
 
 ---
 
