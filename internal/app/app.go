@@ -99,6 +99,7 @@ func New(cfg *config.Config) (*App, error) {
 	var auditRepo *repoPostgres.AdminEventRepository
 	var promptRepo *repoPostgres.PromptRepository
 	var projectRepo *repoPostgres.ProjectRepository
+	var modelpriceRepo *repoPostgres.ModelPriceRepository
 
 	webhookDispatcher := webhook.NewAsyncDispatcher()
 
@@ -117,6 +118,7 @@ func New(cfg *config.Config) (*App, error) {
 		auditRepo = repoPostgres.NewAdminEventRepository(dbPool)
 		promptRepo = repoPostgres.NewPromptRepository(dbPool)
 		projectRepo = repoPostgres.NewProjectRepository(dbPool)
+		modelpriceRepo = repoPostgres.NewModelPriceRepository(dbPool)
 
 		eps, _ := webhookRepo.ListAll(context.Background())
 		for _, ep := range eps {
@@ -141,6 +143,14 @@ func New(cfg *config.Config) (*App, error) {
 	providerFactory := provider.NewDefaultFactory(nil)
 	providerRegistry := map[string]provider.Provider{}
 	var providerMu sync.RWMutex
+
+	// invalidateProviderCache drops a cached Provider instance so the next
+	// lookup rebuilds it from DB (picks up base_url / api_key / metadata edits).
+	invalidateProviderCache := func(providerID string) {
+		providerMu.Lock()
+		delete(providerRegistry, providerID)
+		providerMu.Unlock()
+	}
 
 	providerLookup := func(providerID string) (provider.Provider, error) {
 		providerMu.RLock()
@@ -199,7 +209,7 @@ func New(cfg *config.Config) (*App, error) {
 	var modelPricesMu sync.RWMutex
 
 	priceLookup := func(ctx context.Context, modelID string) (float64, float64, bool) {
-		if modelRepo == nil || modelID == "" {
+		if modelID == "" {
 			return 0, 0, false
 		}
 		modelPricesMu.RLock()
@@ -209,15 +219,40 @@ func New(cfg *config.Config) (*App, error) {
 			return e.inputPrice, e.outputPrice, true
 		}
 
-		m, err := modelRepo.GetByID(ctx, modelID)
-		if err != nil || m == nil || m.InputPrice == nil || m.OutputPrice == nil {
-			return 0, 0, false
+		// 1. Check custom DB overrides in model_prices table
+		if modelpriceRepo != nil {
+			inp, out, found, err := modelpriceRepo.GetPriceResolvingOrg(ctx, "", modelID)
+			if err == nil && found {
+				e = modelPriceEntry{inputPrice: inp, outputPrice: out, cachedAt: time.Now()}
+				modelPricesMu.Lock()
+				modelPrices[modelID] = e
+				modelPricesMu.Unlock()
+				return inp, out, true
+			}
 		}
-		e = modelPriceEntry{inputPrice: *m.InputPrice, outputPrice: *m.OutputPrice, cachedAt: time.Now()}
-		modelPricesMu.Lock()
-		modelPrices[modelID] = e
-		modelPricesMu.Unlock()
-		return e.inputPrice, e.outputPrice, true
+
+		// 2. Check legacy modelRepo if available
+		if modelRepo != nil {
+			m, err := modelRepo.GetByID(ctx, modelID)
+			if err == nil && m != nil && m.InputPrice != nil && m.OutputPrice != nil {
+				e = modelPriceEntry{inputPrice: *m.InputPrice, outputPrice: *m.OutputPrice, cachedAt: time.Now()}
+				modelPricesMu.Lock()
+				modelPrices[modelID] = e
+				modelPricesMu.Unlock()
+				return e.inputPrice, e.outputPrice, true
+			}
+		}
+
+		// 3. Fallback to shipped ProviderTemplates catalog defaults
+		if inp, out, found := provider.LookupModelDefaultPrice(modelID); found {
+			e = modelPriceEntry{inputPrice: inp, outputPrice: out, cachedAt: time.Now()}
+			modelPricesMu.Lock()
+			modelPrices[modelID] = e
+			modelPricesMu.Unlock()
+			return inp, out, true
+		}
+
+		return 0, 0, false
 	}
 
 	// --- Org budget cache (data-plane hot path) ---
@@ -597,7 +632,7 @@ func New(cfg *config.Config) (*App, error) {
 		r.Post("/auth/logout", ssoH.Logout)
 
 		if dbPool != nil {
-			providerH := serverHandler.NewProviderHandler(providerRepo)
+			providerH := serverHandler.NewProviderHandler(providerRepo, invalidateProviderCache)
 			apikeyH := serverHandler.NewAPIKeyHandler(apikeyRepo)
 			routingH := serverHandler.NewRoutingHandler(routingRepo, resolver)
 			usageH := serverHandler.NewUsageHandler(usageRepo)
@@ -617,6 +652,7 @@ func New(cfg *config.Config) (*App, error) {
 			auditH := serverHandler.NewAuditHandler(auditRepo)
 			promptH := serverHandler.NewPromptHandler(promptRepo)
 			projectH := serverHandler.NewProjectHandler(projectRepo)
+			modelpriceH := serverHandler.NewModelPriceHandler(modelpriceRepo)
 
 			// Protected management routes.
 			r.Group(func(r chi.Router) {
@@ -660,6 +696,7 @@ func New(cfg *config.Config) (*App, error) {
 
 				r.Post("/providers", providerH.Create)
 				r.Get("/providers", providerH.List)
+				r.Get("/providers/templates", providerH.ListTemplates)
 				r.Put("/providers/{id}", providerH.Update)
 				r.Delete("/providers/{id}", providerH.Delete)
 
@@ -715,6 +752,11 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/projects/{id}", projectH.GetByID)
 				r.Put("/projects/{id}", projectH.Update)
 				r.Delete("/projects/{id}", projectH.Delete)
+
+				r.Get("/model-prices", modelpriceH.List)
+				r.Put("/model-prices/{model_id}", modelpriceH.Upsert)
+				r.Post("/model-prices", modelpriceH.Upsert)
+				r.Delete("/model-prices/{model_id}", modelpriceH.Delete)
 			})
 		}
 	})

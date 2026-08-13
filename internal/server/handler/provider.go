@@ -7,16 +7,22 @@ import (
 	domainProvider "github.com/betta-labs/bettagate/internal/domain/provider"
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
+	gatewayProvider "github.com/betta-labs/bettagate/internal/provider"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/go-chi/chi/v5"
 )
 
 type ProviderHandler struct {
-	repo *postgres.ProviderRepository
+	repo       *postgres.ProviderRepository
+	invalidate func(providerID string) // drops the cached Provider instance, if wired
 }
 
-func NewProviderHandler(repo *postgres.ProviderRepository) *ProviderHandler {
-	return &ProviderHandler{repo: repo}
+func NewProviderHandler(repo *postgres.ProviderRepository, invalidators ...func(providerID string)) *ProviderHandler {
+	h := &ProviderHandler{repo: repo}
+	if len(invalidators) > 0 {
+		h.invalidate = invalidators[0]
+	}
+	return h
 }
 
 type createProviderRequest struct {
@@ -25,6 +31,9 @@ type createProviderRequest struct {
 	Type    domainProvider.ProviderType `json:"type"`
 	BaseURL string                      `json:"base_url"`
 	APIKey  string                      `json:"api_key"`
+	// Metadata is free-form JSON persisted verbatim. It is the foundation for
+	// future structured provider config (region, api_version, headers).
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -52,11 +61,12 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	p := &domainProvider.Provider{
-		OrgID:   req.OrgID,
-		Name:    req.Name,
-		Type:    req.Type,
-		BaseURL: req.BaseURL,
-		Status:  "active",
+		OrgID:    req.OrgID,
+		Name:     req.Name,
+		Type:     req.Type,
+		BaseURL:  req.BaseURL,
+		Status:   "active",
+		Metadata: req.Metadata,
 	}
 
 	if err := h.repo.Create(r.Context(), p); err != nil {
@@ -108,6 +118,12 @@ func (h *ProviderHandler) List(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// ListTemplates returns the shipped provider catalog (type, default base URL,
+// suggested models, credential hints).
+func (h *ProviderHandler) ListTemplates(w http.ResponseWriter, r *http.Request) {
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": gatewayProvider.ProviderTemplates})
+}
+
 func (h *ProviderHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
@@ -134,14 +150,19 @@ func (h *ProviderHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.invalidate != nil {
+		h.invalidate(id)
+	}
+
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted", "id": id})
 }
 
 type updateProviderRequest struct {
-	Name    string `json:"name"`
-	BaseURL string `json:"base_url"`
-	Status  string `json:"status"`
-	APIKey  string `json:"api_key,omitempty"`
+	Name     string         `json:"name"`
+	BaseURL  string         `json:"base_url"`
+	Status   string         `json:"status"`
+	APIKey   string         `json:"api_key,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +202,9 @@ func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if req.Status != "" {
 		existing.Status = req.Status
 	}
+	if req.Metadata != nil {
+		existing.Metadata = req.Metadata
+	}
 
 	if err := h.repo.Update(r.Context(), existing); err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "update_failed")
@@ -192,6 +216,10 @@ func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
 			normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", "failed to update credential", "credential_failed")
 			return
 		}
+	}
+
+	if h.invalidate != nil {
+		h.invalidate(id)
 	}
 
 	normalize.WriteJSON(w, http.StatusOK, existing)

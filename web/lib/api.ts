@@ -38,6 +38,15 @@ export interface Provider {
   updated_at: string;
 }
 
+export interface ProviderTemplate {
+  type: string;
+  name: string;
+  default_base_url: string;
+  description?: string;
+  suggested_models?: string[];
+  credential_hint?: string;
+}
+
 export interface APIKey {
   id: string;
   organization_id: string;
@@ -243,6 +252,7 @@ export const api = {
 
   // Providers
   getProviders: () => request<{ data: Provider[] }>('/providers').then(r => r.data || []),
+  getProviderTemplates: () => request<{ data: ProviderTemplate[] }>('/providers/templates').then(r => r.data || []),
   createProvider: (p: { organization_id?: string; name: string; type: string; base_url: string; api_key: string }) =>
     request<Provider>('/providers', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...p }) }),
   deleteProvider: (id: string) => request<{ status: string }>(`/providers/${id}`, { method: 'DELETE' }),

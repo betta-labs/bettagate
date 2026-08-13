@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { api, Provider } from "../../lib/api";
+import { api, Provider, ProviderTemplate } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import {
     Plus,
@@ -17,6 +17,7 @@ import {
 export default function ProvidersPage() {
     const { t } = useI18n();
     const [providers, setProviders] = useState<Provider[]>([]);
+    const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState("all");
     const [showModal, setShowModal] = useState(false);
@@ -40,6 +41,17 @@ export default function ProvidersPage() {
             setLoading(false);
         }
     };
+
+    const handleTemplateSelect = (tmpl: ProviderTemplate | null) => {
+        if (!tmpl) return;
+        setType(tmpl.type);
+        handleTypeChange(tmpl.type);
+        setBaseUrl(tmpl.default_base_url);
+    };
+
+    useEffect(() => {
+        api.getProviderTemplates().then(setTemplates).catch(() => setTemplates([]));
+    }, []);
 
     useEffect(() => {
         fetchProviders();
@@ -421,6 +433,28 @@ export default function ProvidersPage() {
                         )}
 
                         <form onSubmit={handleCreate}>
+                            {templates.length > 0 && (
+                                <div className="form-group">
+                                    <label className="form-label">
+                                        {t("providers.add")} — {t("common.optional")}
+                                    </label>
+                                    <select
+                                        className="form-select"
+                                        defaultValue=""
+                                        onChange={(e) => {
+                                            const tmpl = templates.find((x) => x.type === e.target.value);
+                                            handleTemplateSelect(tmpl || null);
+                                        }}
+                                    >
+                                        <option value="">— Select template —</option>
+                                        {templates.map((tmpl) => (
+                                            <option key={tmpl.type} value={tmpl.type}>
+                                                {tmpl.name}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                            )}
                             <div className="form-group">
                                 <label className="form-label">
                                     {t("common.name")} *
