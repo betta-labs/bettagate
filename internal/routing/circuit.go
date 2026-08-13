@@ -111,9 +111,13 @@ func (cb *CircuitBreaker) RecordSuccess() {
 }
 
 // RecordFailure registers an upstream failure.
+// Client request parameter errors (400, 422) do not indicate provider outages and do not trip the breaker.
 // If status code is 401 (invalid credentials) or consecutive failures >= threshold,
 // the circuit breaker transitions to Open immediately.
 func (cb *CircuitBreaker) RecordFailure(statusCode int) {
+	if statusCode == http.StatusBadRequest || statusCode == http.StatusUnprocessableEntity {
+		return
+	}
 	fails := cb.consecutiveFails.Add(1)
 
 	if statusCode == http.StatusUnauthorized || fails >= cb.threshold {

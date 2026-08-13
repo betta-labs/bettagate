@@ -180,10 +180,9 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 	}
 
 	payload := map[string]any{
-		"model":          model,
-		"messages":       req.Messages,
-		"stream":         true,
-		"stream_options": map[string]any{"include_usage": true},
+		"model":    model,
+		"messages": req.Messages,
+		"stream":   true,
 	}
 	if req.Temperature != nil {
 		payload["temperature"] = *req.Temperature
