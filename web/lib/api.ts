@@ -52,6 +52,8 @@ export interface ProviderTemplate {
     supports_vision?: boolean;
     supports_tools?: boolean;
     supports_reasoning?: boolean;
+    default_input_price?: number;
+    default_output_price?: number;
   }>;
   credential_hint?: string;
 }

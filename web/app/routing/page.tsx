@@ -1,20 +1,21 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { api, RoutingRule, Provider, RouteTarget } from '../../lib/api';
+import { api, RoutingRule, Provider, RouteTarget, ProviderTemplate } from '../../lib/api';
 import { Plus, GitFork, Trash2, ArrowDown, Layers, ShieldCheck, X } from 'lucide-react';
 
 export default function RoutingRulesPage() {
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
+  const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
 
   // Form State
-  const [matchModel, setMatchModel] = useState('gpt-4o');
+  const [matchModel, setMatchModel] = useState('deepseek-v4-flash');
   const [strategy, setStrategy] = useState<'explicit' | 'failover' | 'weighted' | 'round_robin' | 'canary'>('failover');
   const [targets, setTargets] = useState<RouteTarget[]>([
-    { provider_id: '', model_id: 'gpt-4o-2024-08-06', priority: 1, weight: 100 },
+    { provider_id: '', model_id: 'deepseek-v4-flash', priority: 1, weight: 100 },
   ]);
   const [conditionsText, setConditionsText] = useState<string[]>(['']);
   const [submitting, setSubmitting] = useState(false);
@@ -23,11 +24,19 @@ export default function RoutingRulesPage() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [rRes, pRes] = await Promise.all([api.getRoutingRules(), api.getProviders()]);
+      const [rRes, pRes, tmplRes] = await Promise.all([
+        api.getRoutingRules(),
+        api.getProviders(),
+        api.getProviderTemplates().catch(() => []),
+      ]);
       setRules(rRes);
       setProviders(pRes);
+      setTemplates(tmplRes);
       if (pRes.length > 0 && !targets[0].provider_id) {
-        setTargets([{ provider_id: pRes[0].id, model_id: 'gpt-4o-2024-08-06', priority: 1, weight: 100 }]);
+        const p = pRes[0];
+        const tmpl = tmplRes.find((t) => t.type === p.type);
+        const defaultMId = tmpl && tmpl.models && tmpl.models.length > 0 ? tmpl.models[0].model_id : 'deepseek-v4-flash';
+        setTargets([{ provider_id: p.id, model_id: defaultMId, priority: 1, weight: 100 }]);
         setConditionsText(['']);
       }
     } catch (err: any) {
@@ -295,14 +304,42 @@ export default function RoutingRulesPage() {
                       ))}
                     </select>
 
-                    <input
-                      className="form-input"
-                      style={{ flex: 2 }}
-                      placeholder="Upstream Model ID"
-                      value={t.model_id}
-                      onChange={(e) => updateTargetField(idx, 'model_id', e.target.value)}
-                      required
-                    />
+                    <div style={{ flex: 2, display: 'flex', gap: '0.25rem' }}>
+                      <select
+                        className="form-select"
+                        style={{ flex: 1 }}
+                        value={t.model_id}
+                        onChange={(e) => {
+                          if (e.target.value !== "custom") {
+                            updateTargetField(idx, 'model_id', e.target.value);
+                          }
+                        }}
+                      >
+                        {(() => {
+                          const targetP = providers.find((x) => x.id === t.provider_id);
+                          const tmpl = templates.find((tp) => tp.type === targetP?.type);
+                          const modelList = tmpl?.models || [];
+                          return (
+                            <>
+                              {modelList.map((m) => (
+                                <option key={m.model_id} value={m.model_id}>
+                                  {m.model_id}
+                                </option>
+                              ))}
+                              <option value="custom">Custom...</option>
+                            </>
+                          );
+                        })()}
+                      </select>
+                      <input
+                        className="form-input"
+                        style={{ flex: 1 }}
+                        placeholder="Model ID"
+                        value={t.model_id}
+                        onChange={(e) => updateTargetField(idx, 'model_id', e.target.value)}
+                        required
+                      />
+                    </div>
 
                     <input
                       type="number"

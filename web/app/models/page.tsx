@@ -1,38 +1,78 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { api, ModelEntity, Provider } from '../../lib/api';
+import { api, ModelEntity, Provider, ProviderTemplate } from '../../lib/api';
 import { Plus, Boxes, Trash2, X, DollarSign, Cpu } from 'lucide-react';
 
 export default function ModelsPage() {
   const [models, setModels] = useState<ModelEntity[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
+  const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
 
   // Form
   const [providerId, setProviderId] = useState('');
-  const [providerModelId, setProviderModelId] = useState('gpt-4o-2024-08-06');
-  const [displayName, setDisplayName] = useState('GPT-4o (Standard)');
-  const [contextWindow, setContextWindow] = useState<number>(128000);
-  const [inputPrice, setInputPrice] = useState<number>(2.5);
-  const [outputPrice, setOutputPrice] = useState<number>(10.0);
+  const [providerModelId, setProviderModelId] = useState('deepseek-v4-flash');
+  const [displayName, setDisplayName] = useState('DeepSeek V4 Flash');
+  const [contextWindow, setContextWindow] = useState<number>(1048576);
+  const [inputPrice, setInputPrice] = useState<number>(0.14);
+  const [outputPrice, setOutputPrice] = useState<number>(0.28);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [mRes, pRes] = await Promise.all([api.getModels(), api.getProviders()]);
+      const [mRes, pRes, tmplRes] = await Promise.all([
+        api.getModels(),
+        api.getProviders(),
+        api.getProviderTemplates().catch(() => []),
+      ]);
       setModels(mRes);
       setProviders(pRes);
+      setTemplates(tmplRes);
       if (pRes.length > 0 && !providerId) {
         setProviderId(pRes[0].id);
+        const matchedTmpl = tmplRes.find((t) => t.type === pRes[0].type);
+        if (matchedTmpl && matchedTmpl.models && matchedTmpl.models.length > 0) {
+          const first = matchedTmpl.models[0];
+          setProviderModelId(first.model_id);
+          setDisplayName(first.display_name);
+          setContextWindow(first.context_window || 128000);
+          setInputPrice(first.default_input_price ?? 0);
+          setOutputPrice(first.default_output_price ?? 0);
+        }
       }
     } catch (err: any) {
       console.error(err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleProviderChange = (pId: string) => {
+    setProviderId(pId);
+    const p = providers.find((x) => x.id === pId);
+    if (!p) return;
+    const tmpl = templates.find((t) => t.type === p.type);
+    if (tmpl && tmpl.models && tmpl.models.length > 0) {
+      const first = tmpl.models[0];
+      handleSelectModel(first.model_id);
+    }
+  };
+
+  const handleSelectModel = (mId: string) => {
+    setProviderModelId(mId);
+    for (const t of templates) {
+      const found = t.models?.find((x) => x.model_id === mId);
+      if (found) {
+        setDisplayName(found.display_name);
+        setContextWindow(found.context_window || 128000);
+        setInputPrice(found.default_input_price ?? 0);
+        setOutputPrice(found.default_output_price ?? 0);
+        return;
+      }
     }
   };
 
@@ -170,7 +210,7 @@ export default function ModelsPage() {
             <form onSubmit={handleCreate}>
               <div className="form-group">
                 <label className="form-label">Provider *</label>
-                <select className="form-select" value={providerId} onChange={(e) => setProviderId(e.target.value)} required>
+                <select className="form-select" value={providerId} onChange={(e) => handleProviderChange(e.target.value)} required>
                   {providers.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.type})
@@ -180,30 +220,33 @@ export default function ModelsPage() {
               </div>
 
               <div className="form-group">
-                <label className="form-label">Provider Model ID * (下拉快速选择 / 可自定义)</label>
+                <label className="form-label">Provider Model ID * (选择模型自动填入 Display Name / 价格 / Context)</label>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <select
                     className="form-select"
                     style={{ flex: 1 }}
-                    value={["deepseek-v4-flash", "deepseek-v4-pro", "gpt-5.5", "gpt-4o", "gpt-4o-mini", "claude-sonnet-5", "gemini-3.5-flash", "kimi-k3", "zai-org/glm-5.2", "qwen3.7-max"].includes(providerModelId) ? providerModelId : "custom"}
+                    value={providerModelId}
                     onChange={(e) => {
                       if (e.target.value !== "custom") {
-                        setProviderModelId(e.target.value);
-                        setDisplayName(e.target.value);
+                        handleSelectModel(e.target.value);
                       }
                     }}
                   >
-                    <option value="deepseek-v4-flash">deepseek-v4-flash (DeepSeek V4 Flash)</option>
-                    <option value="deepseek-v4-pro">deepseek-v4-pro (DeepSeek V4 Pro)</option>
-                    <option value="gpt-5.5">gpt-5.5 (OpenAI Flagship)</option>
-                    <option value="gpt-4o">gpt-4o (OpenAI)</option>
-                    <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
-                    <option value="claude-sonnet-5">claude-sonnet-5 (Claude)</option>
-                    <option value="gemini-3.5-flash">gemini-3.5-flash (Gemini)</option>
-                    <option value="kimi-k3">kimi-k3 (Kimi)</option>
-                    <option value="zai-org/glm-5.2">zai-org/glm-5.2 (GLM 5.2)</option>
-                    <option value="qwen3.7-max">qwen3.7-max (Qwen)</option>
-                    <option value="custom">-- 自定义 Model ID --</option>
+                    {(() => {
+                      const activeP = providers.find((x) => x.id === providerId);
+                      const tmpl = templates.find((t) => t.type === activeP?.type);
+                      const modelList = tmpl?.models || [];
+                      return (
+                        <>
+                          {modelList.map((m) => (
+                            <option key={m.model_id} value={m.model_id}>
+                              {m.model_id} ({m.display_name})
+                            </option>
+                          ))}
+                          <option value="custom">-- 自定义 Model ID --</option>
+                        </>
+                      );
+                    })()}
                   </select>
                   <input
                     className="form-input"
