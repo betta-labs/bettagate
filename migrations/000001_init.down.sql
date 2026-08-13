@@ -1,9 +1,25 @@
 -- +goose Down
-DROP TABLE IF EXISTS usage_events;
-DROP TABLE IF EXISTS routing_rules;
-DROP TABLE IF EXISTS models;
-DROP TABLE IF EXISTS provider_credentials;
-DROP TABLE IF EXISTS providers;
-DROP TABLE IF EXISTS api_keys;
-DROP TABLE IF EXISTS applications;
-DROP TABLE IF EXISTS organizations;
+-- BettaGate v0.1.0 Unified Teardown Schema
+
+DROP TRIGGER IF EXISTS routing_rules_notify ON routing_rules;
+DROP FUNCTION IF EXISTS bettagate_notify_routing();
+
+DROP TABLE IF EXISTS usage_events CASCADE;
+DROP TABLE IF EXISTS request_audit_logs CASCADE;
+DROP TABLE IF EXISTS admin_events CASCADE;
+DROP TABLE IF EXISTS model_prices CASCADE;
+DROP TABLE IF EXISTS prompt_versions CASCADE;
+DROP TABLE IF EXISTS prompts CASCADE;
+DROP TABLE IF EXISTS budgets CASCADE;
+DROP TABLE IF EXISTS webhooks CASCADE;
+DROP TABLE IF EXISTS guardrails CASCADE;
+DROP TABLE IF EXISTS routing_rules CASCADE;
+DROP TABLE IF EXISTS models CASCADE;
+DROP TABLE IF EXISTS provider_credentials CASCADE;
+DROP TABLE IF EXISTS providers CASCADE;
+DROP TABLE IF EXISTS api_keys CASCADE;
+DROP TABLE IF EXISTS projects CASCADE;
+DROP TABLE IF EXISTS applications CASCADE;
+DROP TABLE IF EXISTS user_organizations CASCADE;
+DROP TABLE IF EXISTS users CASCADE;
+DROP TABLE IF EXISTS organizations CASCADE;
