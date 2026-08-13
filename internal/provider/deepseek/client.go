@@ -20,6 +20,7 @@ type Client struct {
 	name       string
 	baseURL    string
 	apiKey     string
+	rotator    *provider.KeyRotator
 	httpClient *http.Client
 }
 
@@ -32,6 +33,7 @@ func NewClient(id, name, baseURL, apiKey string) *Client {
 		name:       name,
 		baseURL:    strings.TrimSuffix(baseURL, "/"),
 		apiKey:     apiKey,
+		rotator:    provider.NewKeyRotator(apiKey),
 		httpClient: provider.NewHTTPClient(120 * time.Second),
 	}
 }
@@ -58,8 +60,16 @@ func NewClientWithConfig(cfg provider.Config, httpClient *http.Client) (*Client,
 		name:       cfg.Name,
 		baseURL:    strings.TrimSuffix(baseURL, "/"),
 		apiKey:     cfg.APIKey,
+		rotator:    provider.NewKeyRotator(cfg.APIKey),
 		httpClient: hc,
 	}, nil
+}
+
+func (c *Client) getAPIKey() string {
+	if c.rotator != nil && c.rotator.Count() > 0 {
+		return c.rotator.GetKey()
+	}
+	return c.apiKey
 }
 
 func (c *Client) ID() string                  { return c.id }
@@ -124,7 +134,7 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	httpReq.Header.Set("Authorization", "Bearer "+c.getAPIKey())
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -202,7 +212,7 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+	httpReq.Header.Set("Authorization", "Bearer "+c.getAPIKey())
 	httpReq.Header.Set("Accept", "text/event-stream")
 
 	resp, err := c.httpClient.Do(httpReq)

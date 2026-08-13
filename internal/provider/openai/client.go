@@ -18,6 +18,7 @@ type Client struct {
 	name        string
 	baseURL     string
 	apiKey      string
+	rotator     *provider.KeyRotator
 	httpClient  *http.Client
 	transformer provider.Transformer
 }
@@ -37,9 +38,17 @@ func NewClient(id, name, baseURL, apiKey string, httpClient *http.Client) *Clien
 		name:        name,
 		baseURL:     baseURL,
 		apiKey:      apiKey,
+		rotator:     provider.NewKeyRotator(apiKey),
 		httpClient:  httpClient,
 		transformer: NewTransformer(),
 	}
+}
+
+func (c *Client) getAPIKey() string {
+	if c.rotator != nil && c.rotator.Count() > 0 {
+		return c.rotator.GetKey()
+	}
+	return c.apiKey
 }
 
 func (c *Client) ID() string {
@@ -62,11 +71,14 @@ type typedClient struct {
 	providerType provider.ProviderType
 }
 
-func (c *typedClient) Type() provider.ProviderType { return c.providerType }
+func (tc *typedClient) Type() provider.ProviderType {
+	return tc.providerType
+}
 
 func NewTypedClient(id, name, baseURL, apiKey string, typ provider.ProviderType, httpClient *http.Client) provider.Provider {
+	base := NewClient(id, name, baseURL, apiKey, httpClient)
 	return &typedClient{
-		Client:       NewClient(id, name, baseURL, apiKey, httpClient),
+		Client:       base,
 		providerType: typ,
 	}
 }
@@ -83,7 +95,7 @@ func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider
 		return nil, fmt.Errorf("openai: failed to create http request: %w", err)
 	}
 
-	c.transformer.SetupHeaders(httpReq, c.apiKey)
+	c.transformer.SetupHeaders(httpReq, c.getAPIKey())
 
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -116,7 +128,7 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 		return nil, fmt.Errorf("openai: failed to create stream http request: %w", err)
 	}
 
-	c.transformer.SetupHeaders(httpReq, c.apiKey)
+	c.transformer.SetupHeaders(httpReq, c.getAPIKey())
 	httpReq.Header.Set("Accept", "text/event-stream")
 
 	resp, err := c.httpClient.Do(httpReq)
