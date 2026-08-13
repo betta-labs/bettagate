@@ -56,6 +56,8 @@ export interface RouteTarget {
   model_id: string;
   priority: number;
   weight?: number;
+  conditions?: Record<string, string>;
+  condition_rules?: Array<{ key: string; operator: 'eq' | 'ne' | 'in' | 'exists'; value?: any }>;
 }
 
 export interface RoutingRule {
@@ -189,6 +191,37 @@ export interface AppUsageSummary extends UsageSummary {
   application_id?: string;
 }
 
+export interface TimeseriesPoint {
+  day: string;
+  requests: number;
+  errors: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost: number;
+}
+
+export interface Prompt {
+  id: string;
+  organization_id: string;
+  name: string;
+  description?: string;
+  status: string;
+  current_version?: number;
+  template: string;
+  variables: string[];
+  created_at: string;
+}
+
+export interface PromptVersion {
+  id: string;
+  prompt_id: string;
+  version: number;
+  template: string;
+  variables: string[];
+  created_at: string;
+}
+
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
 
 export const api = {
@@ -252,8 +285,22 @@ export const api = {
     request<Application>('/applications', { method: 'POST', body: JSON.stringify(a) }),
   deleteApplication: (id: string) => request<{ status: string }>(`/applications/${id}`, { method: 'DELETE' }),
 
+  // Prompts
+  getPrompts: () => request<{ data: Prompt[] }>('/prompts').then(r => r.data || []),
+  createPrompt: (p: { name: string; template: string; variables?: string[]; description?: string }) =>
+    request<Prompt>('/prompts', { method: 'POST', body: JSON.stringify(p) }),
+  deletePrompt: (id: string) => request<{ status: string }>(`/prompts/${id}`, { method: 'DELETE' }),
+  getPromptVersions: (id: string) => request<{ data: PromptVersion[] }>(`/prompts/${id}/versions`).then(r => r.data || []),
+  addPromptVersion: (id: string, v: { template: string; variables?: string[] }) =>
+    request<PromptVersion>(`/prompts/${id}/versions`, { method: 'POST', body: JSON.stringify(v) }),
+
   // Usage & Logs
   getUsageSummary: () => request<UsageSummary>('/usage/summary?organization_id=*'),
   getAppUsageBreakdown: () => request<{ data: AppUsageSummary[] }>('/usage/apps?organization_id=*').then(r => r.data || []),
+  getUsageTimeseries: (days = 14) => {
+    const to = new Date().toISOString();
+    const from = new Date(Date.now() - days * 86400000).toISOString();
+    return request<{ data: TimeseriesPoint[] }>(`/usage/timeseries?organization_id=*&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`).then(r => r.data || []);
+  },
   getRequestLogs: (limit = 50) => request<{ data: UsageEvent[] }>(`/usage/requests?limit=${limit}`).then(r => r.data || []),
 };

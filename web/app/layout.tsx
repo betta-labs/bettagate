@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   Bell,
   Wallet,
+  FileText,
   ExternalLink,
   LogOut,
   User,
@@ -33,6 +34,7 @@ const navItems = [
   { name: 'Guardrails', href: '/guardrails', icon: ShieldAlert },
   { name: 'Webhooks', href: '/webhooks', icon: Bell },
   { name: 'Budgets', href: '/budgets', icon: Wallet },
+  { name: 'Prompts', href: '/prompts', icon: FileText },
   { name: 'Usage & Logs', href: '/usage', icon: BarChart3 },
 ];
 

@@ -164,6 +164,26 @@ func TestAuditList_RequiresPlatformAdmin(t *testing.T) {
 	}
 }
 
+func TestPromptHandlerValidation(t *testing.T) {
+	h := NewPromptHandler(nil)
+
+	// Empty body -> 400 before auth.
+	req := httptest.NewRequest("POST", "/api/v1/prompts", bytes.NewReader([]byte("{}")))
+	rec := httptest.NewRecorder()
+	h.Create(rec, req)
+	if res := rec.Result(); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing name/template, got %d", res.StatusCode)
+	}
+
+	// Valid body without admin context -> 403.
+	req2 := httptest.NewRequest("POST", "/api/v1/prompts", bytes.NewReader([]byte(`{"name":"support","template":"Hi {{user}}"}`)))
+	rec2 := httptest.NewRecorder()
+	h.Create(rec2, req2)
+	if res := rec2.Result(); res.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 without admin context, got %d", res.StatusCode)
+	}
+}
+
 func TestProviderCreate_OrgAccessDenied(t *testing.T) {
 	h := NewProviderHandler(nil)
 
