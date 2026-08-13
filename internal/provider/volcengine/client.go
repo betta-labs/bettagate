@@ -29,8 +29,8 @@ func NewClient(id, name, baseURL, apiKey string) *Client {
 	}
 }
 
-func (c *Client) ID() string { return c.id }
-func (c *Client) Name() string { return c.name }
+func (c *Client) ID() string                  { return c.id }
+func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeVolcengine }
 
 func (c *Client) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {

@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	DefaultBaseDelay = 300 * time.Millisecond
-	DefaultMaxDelay  = 2000 * time.Millisecond
+	DefaultBaseDelay  = 300 * time.Millisecond
+	DefaultMaxDelay   = 2000 * time.Millisecond
 	DefaultMaxRetries = 2
 )
 
@@ -24,11 +24,11 @@ const (
 func IsRetryable(statusCode int) bool {
 	switch statusCode {
 	case http.StatusRequestTimeout, // 408
-		http.StatusTooManyRequests,  // 429
+		http.StatusTooManyRequests,     // 429
 		http.StatusInternalServerError, // 500
 		http.StatusBadGateway,          // 502
 		http.StatusServiceUnavailable,  // 503
-		http.StatusGatewayTimeout:       // 504
+		http.StatusGatewayTimeout:      // 504
 		return true
 	default:
 		return false

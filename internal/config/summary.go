@@ -23,9 +23,9 @@ func (c *Config) RedactedSummary() string {
 			"shutdown_timeout": c.Server.ShutdownTimeout.String(),
 		},
 		"database": map[string]interface{}{
-			"url":                MaskURLSecret(c.Database.URL),
-			"max_open_conns":     c.Database.MaxOpenConns,
-			"max_idle_conns":     c.Database.MaxIdleConns,
+			"url":               MaskURLSecret(c.Database.URL),
+			"max_open_conns":    c.Database.MaxOpenConns,
+			"max_idle_conns":    c.Database.MaxIdleConns,
 			"conn_max_lifetime": c.Database.ConnMaxLifetime.String(),
 		},
 		"redis": map[string]interface{}{

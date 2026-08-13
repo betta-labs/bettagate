@@ -12,21 +12,21 @@ import (
 // send is decoded here and forwarded into provider.ChatRequest so adapters can
 // translate tool calling, structured output, reasoning params, and vision parts.
 type openAIChatRequest struct {
-	Model            string                 `json:"model"`
-	Messages         []openAIChatMessage    `json:"messages"`
-	Temperature      *float64               `json:"temperature,omitempty"`
-	TopP             *float64               `json:"top_p,omitempty"`
-	TopK             *int                   `json:"top_k,omitempty"`
-	MaxTokens        *int                   `json:"max_tokens,omitempty"`
-	Stop             []string               `json:"stop,omitempty"`
-	Seed             *int                   `json:"seed,omitempty"`
-	N                *int                   `json:"n,omitempty"`
-	PresencePenalty  *float64               `json:"presence_penalty,omitempty"`
-	FrequencyPenalty *float64               `json:"frequency_penalty,omitempty"`
-	Stream           bool                   `json:"stream,omitempty"`
-	User             string                 `json:"user,omitempty"`
-	Tools            []provider.Tool        `json:"tools,omitempty"`
-	ToolChoice       any                    `json:"tool_choice,omitempty"` // "auto"|"none"|"required"|{type:function,...}
+	Model            string                   `json:"model"`
+	Messages         []openAIChatMessage      `json:"messages"`
+	Temperature      *float64                 `json:"temperature,omitempty"`
+	TopP             *float64                 `json:"top_p,omitempty"`
+	TopK             *int                     `json:"top_k,omitempty"`
+	MaxTokens        *int                     `json:"max_tokens,omitempty"`
+	Stop             []string                 `json:"stop,omitempty"`
+	Seed             *int                     `json:"seed,omitempty"`
+	N                *int                     `json:"n,omitempty"`
+	PresencePenalty  *float64                 `json:"presence_penalty,omitempty"`
+	FrequencyPenalty *float64                 `json:"frequency_penalty,omitempty"`
+	Stream           bool                     `json:"stream,omitempty"`
+	User             string                   `json:"user,omitempty"`
+	Tools            []provider.Tool          `json:"tools,omitempty"`
+	ToolChoice       any                      `json:"tool_choice,omitempty"` // "auto"|"none"|"required"|{type:function,...}
 	ResponseFormat   *provider.ResponseFormat `json:"response_format,omitempty"`
 }
 
@@ -35,11 +35,11 @@ type openAIChatRequest struct {
 // parts (vision / multimodal). parseMessageContent normalizes both into the
 // provider.ChatMessage model.
 type openAIChatMessage struct {
-	Role       string          `json:"role"`
-	Content    json.RawMessage `json:"content,omitempty"`
+	Role       string              `json:"role"`
+	Content    json.RawMessage     `json:"content,omitempty"`
 	ToolCalls  []provider.ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	Name       string          `json:"name,omitempty"`
+	ToolCallID string              `json:"tool_call_id,omitempty"`
+	Name       string              `json:"name,omitempty"`
 }
 
 // toProviderMessage converts a parsed OpenAI message into the provider model,

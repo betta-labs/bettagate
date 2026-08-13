@@ -25,8 +25,8 @@ func New(name string) *Provider {
 	return &Provider{id: "mock-id", name: name}
 }
 
-func (p *Provider) ID() string                   { return p.id }
-func (p *Provider) Name() string                 { return p.name }
+func (p *Provider) ID() string                  { return p.id }
+func (p *Provider) Name() string                { return p.name }
 func (p *Provider) Type() provider.ProviderType { return provider.ProviderTypeOpenAI }
 
 func (p *Provider) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {

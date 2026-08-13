@@ -73,18 +73,18 @@ func NewGatewayError(status int, typ, code, msg string, cause error) *GatewayErr
 
 // Pre-defined Enterprise Gateway Error Catalog
 var (
-	ErrInvalidAPIKey        = NewGatewayError(http.StatusUnauthorized, "authentication_error", "invalid_api_key", "Invalid API key provided", nil)
-	ErrAPIKeyExpired        = NewGatewayError(http.StatusUnauthorized, "authentication_error", "api_key_expired", "API key has expired", nil)
-	ErrAPIKeyRevoked        = NewGatewayError(http.StatusUnauthorized, "authentication_error", "api_key_revoked", "API key has been revoked", nil)
-	ErrInvalidJSON          = NewGatewayError(http.StatusBadRequest, "invalid_request_error", "invalid_json", "Invalid JSON request body", nil)
-	ErrMissingModel         = NewGatewayError(http.StatusBadRequest, "invalid_request_error", "missing_model", "The 'model' parameter is required", nil)
-	ErrModelNotFound        = NewGatewayError(http.StatusNotFound, "invalid_request_error", "model_not_found", "The specified model does not exist or is not accessible", nil)
+	ErrInvalidAPIKey         = NewGatewayError(http.StatusUnauthorized, "authentication_error", "invalid_api_key", "Invalid API key provided", nil)
+	ErrAPIKeyExpired         = NewGatewayError(http.StatusUnauthorized, "authentication_error", "api_key_expired", "API key has expired", nil)
+	ErrAPIKeyRevoked         = NewGatewayError(http.StatusUnauthorized, "authentication_error", "api_key_revoked", "API key has been revoked", nil)
+	ErrInvalidJSON           = NewGatewayError(http.StatusBadRequest, "invalid_request_error", "invalid_json", "Invalid JSON request body", nil)
+	ErrMissingModel          = NewGatewayError(http.StatusBadRequest, "invalid_request_error", "missing_model", "The 'model' parameter is required", nil)
+	ErrModelNotFound         = NewGatewayError(http.StatusNotFound, "invalid_request_error", "model_not_found", "The specified model does not exist or is not accessible", nil)
 	ErrContextLengthExceeded = NewGatewayError(http.StatusBadRequest, "invalid_request_error", "context_length_exceeded", "Prompt tokens exceeded maximum context length", nil)
-	ErrRateLimitExceeded    = NewGatewayError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", "Rate limit exceeded. Please retry after some time", nil)
-	ErrNoHealthyUpstream    = NewGatewayError(http.StatusBadGateway, "upstream_error", "no_healthy_upstream", "No healthy upstream provider available for the requested model", nil)
-	ErrUpstreamTimeout      = NewGatewayError(http.StatusGatewayTimeout, "upstream_error", "upstream_timeout", "Upstream provider request timed out", nil)
-	ErrUpstreamFailed       = NewGatewayError(http.StatusBadGateway, "upstream_error", "upstream_failed", "Upstream provider returned an unexpected error", nil)
-	ErrInternalServer       = NewGatewayError(http.StatusInternalServerError, "server_error", "internal_error", "An internal gateway error occurred", nil)
+	ErrRateLimitExceeded     = NewGatewayError(http.StatusTooManyRequests, "rate_limit_error", "rate_limit_exceeded", "Rate limit exceeded. Please retry after some time", nil)
+	ErrNoHealthyUpstream     = NewGatewayError(http.StatusBadGateway, "upstream_error", "no_healthy_upstream", "No healthy upstream provider available for the requested model", nil)
+	ErrUpstreamTimeout       = NewGatewayError(http.StatusGatewayTimeout, "upstream_error", "upstream_timeout", "Upstream provider request timed out", nil)
+	ErrUpstreamFailed        = NewGatewayError(http.StatusBadGateway, "upstream_error", "upstream_failed", "Upstream provider returned an unexpected error", nil)
+	ErrInternalServer        = NewGatewayError(http.StatusInternalServerError, "server_error", "internal_error", "An internal gateway error occurred", nil)
 )
 
 // ExtractRequestID retrieves the request ID from HTTP request context or headers.

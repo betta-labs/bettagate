@@ -32,7 +32,7 @@ func DefaultConfig() Config {
 }
 
 type Logger struct {
-	raw *zap.Logger
+	raw         *zap.Logger
 	atomicLevel zap.AtomicLevel
 }
 
@@ -200,11 +200,11 @@ func parseLevel(s string) zapcore.Level {
 
 // Structured Field Constructors for convenience and type safety
 
-func String(k, v string) zap.Field           { return zap.String(k, v) }
-func Int(k string, v int) zap.Field          { return zap.Int(k, v) }
-func Int64(k string, v int64) zap.Field      { return zap.Int64(k, v) }
-func Float64(k string, v float64) zap.Field  { return zap.Float64(k, v) }
+func String(k, v string) zap.Field                 { return zap.String(k, v) }
+func Int(k string, v int) zap.Field                { return zap.Int(k, v) }
+func Int64(k string, v int64) zap.Field            { return zap.Int64(k, v) }
+func Float64(k string, v float64) zap.Field        { return zap.Float64(k, v) }
 func Duration(k string, v time.Duration) zap.Field { return zap.Duration(k, v) }
-func Err(err error) zap.Field                { return zap.Error(err) }
-func Any(k string, v interface{}) zap.Field  { return zap.Any(k, v) }
-func Masked(k, v string) zap.Field           { return zap.String(k, MaskSecret(v)) }
+func Err(err error) zap.Field                      { return zap.Error(err) }
+func Any(k string, v interface{}) zap.Field        { return zap.Any(k, v) }
+func Masked(k, v string) zap.Field                 { return zap.String(k, MaskSecret(v)) }

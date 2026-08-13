@@ -32,9 +32,9 @@ type GuardrailRule struct {
 }
 
 type EvaluationResult struct {
-	Action         ActionType `json:"action"`
-	MatchedRule    string     `json:"matched_rule,omitempty"`
-	Category       string     `json:"category,omitempty"`
-	SanitizedText  string     `json:"sanitized_text,omitempty"`
-	ViolationReason string    `json:"violation_reason,omitempty"`
+	Action          ActionType `json:"action"`
+	MatchedRule     string     `json:"matched_rule,omitempty"`
+	Category        string     `json:"category,omitempty"`
+	SanitizedText   string     `json:"sanitized_text,omitempty"`
+	ViolationReason string     `json:"violation_reason,omitempty"`
 }

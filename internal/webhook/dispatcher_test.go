@@ -28,12 +28,12 @@ func TestAsyncDispatcher_DeliversWebhookWithSignature(t *testing.T) {
 
 	dispatcher := NewAsyncDispatcher()
 	dispatcher.RegisterEndpoint(&domainWebhook.WebhookEndpoint{
-		ID:       "ep-1",
-		Name:     "Test Endpoint",
-		URL:      server.URL,
-		Secret:   "test-secret-123",
-		Events:   []string{"circuit_breaker.tripped"},
-		Status:   "active",
+		ID:     "ep-1",
+		Name:   "Test Endpoint",
+		URL:    server.URL,
+		Secret: "test-secret-123",
+		Events: []string{"circuit_breaker.tripped"},
+		Status: "active",
 	})
 
 	dispatcher.Dispatch(&domainWebhook.WebhookEvent{
