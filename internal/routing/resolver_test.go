@@ -182,17 +182,56 @@ func TestMemoryResolver_ConditionalRouting(t *testing.T) {
 func TestTargetMatches_CommaORAndCaseInsensitive(t *testing.T) {
 	conds := map[string]string{"tier": "gold,platinum", "region": "cn"}
 
-	if !targetMatches(conds, map[string]string{"tier": "gold", "region": "cn"}) {
+	if !targetMatches(conds, nil, map[string]string{"tier": "gold", "region": "cn"}) {
 		t.Error("expected gold/cn to match")
 	}
-	if !targetMatches(conds, map[string]string{"tier": "PLATINUM", "region": "CN"}) {
+	if !targetMatches(conds, nil, map[string]string{"tier": "PLATINUM", "region": "CN"}) {
 		t.Error("expected case-insensitive match")
 	}
-	if targetMatches(conds, map[string]string{"tier": "bronze", "region": "cn"}) {
+	if targetMatches(conds, nil, map[string]string{"tier": "bronze", "region": "cn"}) {
 		t.Error("bronze must not match")
 	}
-	if targetMatches(conds, map[string]string{"tier": "gold"}) {
+	if targetMatches(conds, nil, map[string]string{"tier": "gold"}) {
 		t.Error("missing region must not match")
+	}
+}
+
+func TestTargetMatches_StructuredOperators(t *testing.T) {
+	eq := domainRouting.ConditionRule{Key: "tier", Operator: "eq", Value: "gold"}
+	ne := domainRouting.ConditionRule{Key: "env", Operator: "ne", Value: "prod"}
+	exists := domainRouting.ConditionRule{Key: "canary", Operator: "exists"}
+	inList := domainRouting.ConditionRule{Key: "region", Operator: "in", Value: []any{"cn", "sg"}}
+	inCSV := domainRouting.ConditionRule{Key: "team", Operator: "in", Value: "search,ads"}
+
+	if !targetMatches(nil, []domainRouting.ConditionRule{eq}, map[string]string{"tier": "gold"}) {
+		t.Error("eq should match")
+	}
+	if targetMatches(nil, []domainRouting.ConditionRule{eq}, map[string]string{"tier": "silver"}) {
+		t.Error("eq must not match different value")
+	}
+	if !targetMatches(nil, []domainRouting.ConditionRule{ne}, map[string]string{"env": "staging"}) {
+		t.Error("ne should match different value")
+	}
+	if targetMatches(nil, []domainRouting.ConditionRule{ne}, map[string]string{"env": "prod"}) {
+		t.Error("ne must not match equal value")
+	}
+	if !targetMatches(nil, []domainRouting.ConditionRule{exists}, map[string]string{"canary": "true"}) {
+		t.Error("exists should match present attribute")
+	}
+	if targetMatches(nil, []domainRouting.ConditionRule{exists}, map[string]string{}) {
+		t.Error("exists must not match missing attribute")
+	}
+	if !targetMatches(nil, []domainRouting.ConditionRule{inList}, map[string]string{"region": "SG"}) {
+		t.Error("in should match list member (case-insensitive)")
+	}
+	if targetMatches(nil, []domainRouting.ConditionRule{inList}, map[string]string{"region": "us"}) {
+		t.Error("in must not match non-member")
+	}
+	if !targetMatches(nil, []domainRouting.ConditionRule{inCSV}, map[string]string{"team": "ads"}) {
+		t.Error("in should match comma-separated value")
+	}
+	if targetMatches(nil, []domainRouting.ConditionRule{{Key: "x", Operator: "unknown"}}, map[string]string{"x": "1"}) {
+		t.Error("unknown operator must fail closed")
 	}
 }
 

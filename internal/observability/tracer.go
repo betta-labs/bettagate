@@ -224,6 +224,47 @@ func EndSpanWithError(ctx context.Context, err error) {
 	}
 }
 
+// SetSpanAttribute attaches a key/value attribute to the active span (no-op
+// when OpenTelemetry is not configured).
+func SetSpanAttribute(ctx context.Context, key string, value any) {
+	if ctx == nil {
+		return
+	}
+	s, ok := ctx.Value(otelSpanKey{}).(trace.Span)
+	if !ok {
+		return
+	}
+	switch v := value.(type) {
+	case string:
+		s.SetAttributes(attribute.String(key, v))
+	case int:
+		s.SetAttributes(attribute.Int(key, v))
+	case int64:
+		s.SetAttributes(attribute.Int64(key, v))
+	case float64:
+		s.SetAttributes(attribute.Float64(key, v))
+	case bool:
+		s.SetAttributes(attribute.Bool(key, v))
+	}
+}
+
+// AddSpanEvent records a named event (e.g. "circuit_breaker_open") on the
+// active span with string attributes (no-op when tracing is not configured).
+func AddSpanEvent(ctx context.Context, name string, attrs map[string]string) {
+	if ctx == nil || name == "" {
+		return
+	}
+	s, ok := ctx.Value(otelSpanKey{}).(trace.Span)
+	if !ok {
+		return
+	}
+	kv := make([]attribute.KeyValue, 0, len(attrs))
+	for k, v := range attrs {
+		kv = append(kv, attribute.String(k, v))
+	}
+	s.AddEvent(name, trace.WithAttributes(kv...))
+}
+
 // InitTracer initializes the OpenTelemetry tracer provider with an OTLP HTTP
 // exporter. Configuration is read from BG_OTEL_EXPORTER_OTLP_ENDPOINT or the
 // standard OTEL_EXPORTER_OTLP_ENDPOINT. When no endpoint is configured the

@@ -112,3 +112,37 @@ func TestStartSpan_ExportsRealSpans(t *testing.T) {
 	}
 	t.Fatalf("expected 2 exported spans, got %d", len(exporter.GetSpans()))
 }
+
+func TestSpanAttributesAndEvents(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	otel.SetTracerProvider(tp)
+	otelConfigured.Store(true)
+	defer func() {
+		otel.SetTracerProvider(trace.NewNoopTracerProvider())
+		otelConfigured.Store(false)
+		_ = tp.Shutdown(context.Background())
+	}()
+
+	ctx, _ := StartSpan(context.Background(), "gateway.test")
+	SetSpanAttribute(ctx, "model", "gpt-4o")
+	SetSpanAttribute(ctx, "attempt", 2)
+	AddSpanEvent(ctx, "failover_triggered", map[string]string{"provider": "p1"})
+	EndSpan(ctx)
+
+	spans := exporter.GetSpans()
+	if len(spans) != 1 {
+		t.Fatalf("expected 1 span, got %d", len(spans))
+	}
+	span := spans[0]
+	attrs := map[string]any{}
+	for _, a := range span.Attributes {
+		attrs[string(a.Key)] = a.Value.AsInterface()
+	}
+	if attrs["model"] != "gpt-4o" || attrs["attempt"] != int64(2) {
+		t.Errorf("attributes mismatch: %+v", attrs)
+	}
+	if len(span.Events) != 1 || span.Events[0].Name != "failover_triggered" {
+		t.Errorf("events mismatch: %+v", span.Events)
+	}
+}

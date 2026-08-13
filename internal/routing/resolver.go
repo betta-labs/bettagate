@@ -65,12 +65,13 @@ func (r *MemoryResolver) ListMatchModels(orgID string) []ModelAlias {
 }
 
 type RouteTarget struct {
-	ProviderID    string            `json:"provider_id"`
-	ModelID       string            `json:"model_id"`
-	UpstreamModel string            `json:"upstream_model"`
-	Priority      int               `json:"priority"` // Lower number = higher priority
-	Weight        int               `json:"weight"`   // Higher number = higher weight among same priority
-	Conditions    map[string]string `json:"conditions,omitempty"`
+	ProviderID     string                  `json:"provider_id"`
+	ModelID        string                  `json:"model_id"`
+	UpstreamModel  string                  `json:"upstream_model"`
+	Priority       int                     `json:"priority"` // Lower number = higher priority
+	Weight         int                     `json:"weight"`   // Higher number = higher weight among same priority
+	Conditions     map[string]string       `json:"conditions,omitempty"`
+	ConditionRules []routing.ConditionRule `json:"condition_rules,omitempty"`
 }
 
 type ResolvedRoute struct {
@@ -86,12 +87,13 @@ func BuildRouteTargets(targets []routing.Target) []RouteTarget {
 	out := make([]RouteTarget, 0, len(targets))
 	for _, t := range targets {
 		out = append(out, RouteTarget{
-			ProviderID:    t.ProviderID,
-			ModelID:       t.ModelID,
-			UpstreamModel: t.ModelID,
-			Priority:      t.Priority,
-			Weight:        t.Weight,
-			Conditions:    t.Conditions,
+			ProviderID:     t.ProviderID,
+			ModelID:        t.ModelID,
+			UpstreamModel:  t.ModelID,
+			Priority:       t.Priority,
+			Weight:         t.Weight,
+			Conditions:     t.Conditions,
+			ConditionRules: t.ConditionRules,
 		})
 	}
 	return out
@@ -256,7 +258,7 @@ func (r *MemoryResolver) filterConditions(route *ResolvedRoute, attrs map[string
 
 	filtered := make([]RouteTarget, 0, len(route.Targets))
 	for _, t := range route.Targets {
-		if targetMatches(t.Conditions, attrs) {
+		if targetMatches(t.Conditions, t.ConditionRules, attrs) {
 			filtered = append(filtered, t)
 		}
 	}
@@ -265,9 +267,9 @@ func (r *MemoryResolver) filterConditions(route *ResolvedRoute, attrs map[string
 	return &cp
 }
 
-// targetMatches reports whether every condition key matches an attribute value.
-// Comma-separated condition values act as OR (e.g. "gold,platinum").
-func targetMatches(conditions, attrs map[string]string) bool {
+// targetMatches reports whether every condition (map or structured rule)
+// matches the request attributes. Comma-separated condition values act as OR.
+func targetMatches(conditions map[string]string, rules []routing.ConditionRule, attrs map[string]string) bool {
 	for key, expected := range conditions {
 		actual, ok := attrs[key]
 		if !ok {
@@ -284,5 +286,60 @@ func targetMatches(conditions, attrs map[string]string) bool {
 			return false
 		}
 	}
+	for _, rule := range rules {
+		actual, ok := attrs[rule.Key]
+		switch rule.Operator {
+		case "", "eq":
+			if !ok || !strings.EqualFold(strings.TrimSpace(actual), strings.TrimSpace(fmt.Sprint(rule.Value))) {
+				return false
+			}
+		case "ne":
+			if ok && strings.EqualFold(strings.TrimSpace(actual), strings.TrimSpace(fmt.Sprint(rule.Value))) {
+				return false
+			}
+		case "exists":
+			if !ok {
+				return false
+			}
+		case "in":
+			if !ok || !containsFold(ruleValues(rule.Value), actual) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
 	return true
+}
+
+func ruleValues(v any) []string {
+	switch t := v.(type) {
+	case string:
+		var out []string
+		for _, s := range strings.Split(t, ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []string:
+		return t
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, item := range t {
+			out = append(out, fmt.Sprint(item))
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func containsFold(values []string, want string) bool {
+	for _, v := range values {
+		if strings.EqualFold(strings.TrimSpace(v), strings.TrimSpace(want)) {
+			return true
+		}
+	}
+	return false
 }

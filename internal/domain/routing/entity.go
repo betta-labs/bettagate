@@ -34,4 +34,13 @@ type Target struct {
 	// routing / canary: a target is eligible only when every key matches an
 	// attribute value (comma-separated values act as OR, case-insensitive).
 	Conditions map[string]string `json:"conditions,omitempty"`
+	// ConditionRules are structured matchers with explicit operators
+	// (eq / ne / in / exists), evaluated in addition to Conditions.
+	ConditionRules []ConditionRule `json:"condition_rules,omitempty"`
+}
+
+type ConditionRule struct {
+	Key      string `json:"key"`
+	Operator string `json:"operator"` // eq, ne, in, exists
+	Value    any    `json:"value,omitempty"`
 }
