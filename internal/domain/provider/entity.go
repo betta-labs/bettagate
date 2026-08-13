@@ -26,6 +26,7 @@ const (
 	ProviderYi         ProviderType = "yi"
 	ProviderBaichuan   ProviderType = "baichuan"
 	ProviderHunyuan    ProviderType = "hunyuan"
+	ProviderVertexAI   ProviderType = "vertexai"
 )
 
 type Provider struct {

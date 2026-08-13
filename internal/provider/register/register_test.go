@@ -15,6 +15,7 @@ func TestNewProviderTypesRegistered(t *testing.T) {
 		provider.ProviderTypeYi,
 		provider.ProviderTypeBaichuan,
 		provider.ProviderTypeHunyuan,
+		provider.ProviderTypeVertexAI,
 	}
 	for _, typ := range types {
 		p, err := factory.CreateProvider("prov-1", "test", typ, "", "key")

@@ -20,6 +20,7 @@ import (
 	"github.com/betta-labs/bettagate/internal/provider/gemini"
 	"github.com/betta-labs/bettagate/internal/provider/openai"
 	"github.com/betta-labs/bettagate/internal/provider/qianfan"
+	"github.com/betta-labs/bettagate/internal/provider/vertexai"
 	"github.com/betta-labs/bettagate/internal/provider/volcengine"
 )
 
@@ -145,5 +146,10 @@ func init() {
 				baseURL = "https://api.hunyuan.cloud.tencent.com/v1"
 			}
 			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeHunyuan, httpClient)
+		})
+
+	provider.RegisterConstructor(provider.ProviderTypeVertexAI,
+		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
+			return vertexai.NewClient(id, name, baseURL, apiKey)
 		})
 }

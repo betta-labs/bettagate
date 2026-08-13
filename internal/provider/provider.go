@@ -31,6 +31,7 @@ const (
 	ProviderTypeYi         ProviderType = "yi"
 	ProviderTypeBaichuan   ProviderType = "baichuan"
 	ProviderTypeHunyuan    ProviderType = "hunyuan"
+	ProviderTypeVertexAI   ProviderType = "vertexai"
 )
 
 type Usage struct {
