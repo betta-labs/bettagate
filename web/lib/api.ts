@@ -45,6 +45,14 @@ export interface ProviderTemplate {
   default_base_url: string;
   description?: string;
   suggested_models?: string[];
+  models?: Array<{
+    model_id: string;
+    display_name: string;
+    context_window?: number;
+    supports_vision?: boolean;
+    supports_tools?: boolean;
+    supports_reasoning?: boolean;
+  }>;
   credential_hint?: string;
 }
 
@@ -254,7 +262,7 @@ export const api = {
   // Providers
   getProviders: () => request<{ data: Provider[] }>('/providers').then(r => r.data || []),
   getProviderTemplates: () => request<{ data: ProviderTemplate[] }>('/providers/templates').then(r => r.data || []),
-  createProvider: (p: { organization_id?: string; name: string; type: string; base_url: string; api_key: string; metadata?: Record<string, unknown> }) =>
+  createProvider: (p: { organization_id?: string; name: string; type: string; base_url: string; api_key: string; selected_models?: string[]; metadata?: Record<string, unknown> }) =>
     request<Provider>('/providers', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...p }) }),
   updateProvider: (id: string, p: { name?: string; base_url?: string; status?: string; api_key?: string; metadata?: Record<string, unknown> }) =>
     request<Provider>(`/providers/${id}`, { method: 'PUT', body: JSON.stringify(p) }),

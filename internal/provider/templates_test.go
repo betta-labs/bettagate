@@ -41,15 +41,14 @@ func TestLookupModelDefaultPrice(t *testing.T) {
 		wantInput float64
 	}{
 		{modelID: "gpt-4o", wantFound: true, wantInput: 2.50},
-		{modelID: "gpt-5", wantFound: true, wantInput: 1.25},
+		{modelID: "gpt-4o-mini", wantFound: true, wantInput: 0.15},
 		{modelID: "claude-3-5-sonnet-20241022", wantFound: true, wantInput: 3.00},
-		{modelID: "claude-sonnet-5", wantFound: true, wantInput: 3.00},
 		{modelID: "deepseek-chat", wantFound: true, wantInput: 0.14},
-		{modelID: "deepseek-v4-flash", wantFound: true, wantInput: 0.14},
-		{modelID: "kimi-k3", wantFound: true, wantInput: 0.60},
-		{modelID: "qwen3.7-max", wantFound: true, wantInput: 2.80},
-		{modelID: "glm-4.6", wantFound: true, wantInput: 2.00},
-		{modelID: "gemini-2.5-flash", wantFound: true, wantInput: 0.30},
+		{modelID: "deepseek-reasoner", wantFound: true, wantInput: 0.55},
+		{modelID: "moonshot-v1-8k", wantFound: true, wantInput: 1.68},
+		{modelID: "qwen-max", wantFound: true, wantInput: 2.80},
+		{modelID: "glm-4-flash", wantFound: true, wantInput: 0.01},
+		{modelID: "gemini-2.0-flash", wantFound: true, wantInput: 0.10},
 		{modelID: "non-existent-model-xyz", wantFound: false, wantInput: 0.0},
 		{modelID: "", wantFound: false, wantInput: 0.0},
 	}

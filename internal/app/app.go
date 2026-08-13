@@ -699,6 +699,7 @@ func New(cfg *config.Config) (*App, error) {
 
 		if dbPool != nil {
 			providerH := serverHandler.NewProviderHandler(providerRepo, invalidateProviderCache)
+			providerH.SetAutoRouting(routingRepo, modelRepo, resolver)
 			providerH.SetValidator(validateProviderConfig)
 			apikeyH := serverHandler.NewAPIKeyHandler(apikeyRepo)
 			routingH := serverHandler.NewRoutingHandler(routingRepo, resolver)

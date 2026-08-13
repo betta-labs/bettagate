@@ -13,6 +13,7 @@ import {
     AlertTriangle,
     X,
     Pencil,
+    Zap,
 } from "lucide-react";
 
 export default function ProvidersPage() {
@@ -30,6 +31,7 @@ export default function ProvidersPage() {
     const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
     const [apiKey, setApiKey] = useState("");
     const [status, setStatus] = useState("active");
+    const [selectedModels, setSelectedModels] = useState<string[]>([]);
     const [metadataText, setMetadataText] = useState("");
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -46,15 +48,29 @@ export default function ProvidersPage() {
         }
     };
 
+    const updateModelsForType = (selectedType: string, tmplList = templates) => {
+        const tmpl = tmplList.find((t) => t.type === selectedType);
+        if (tmpl && tmpl.suggested_models) {
+            setSelectedModels([...tmpl.suggested_models]);
+        } else {
+            setSelectedModels([]);
+        }
+    };
+
     const handleTemplateSelect = (tmpl: ProviderTemplate | null) => {
         if (!tmpl) return;
         setType(tmpl.type);
-        handleTypeChange(tmpl.type);
         setBaseUrl(tmpl.default_base_url);
+        if (tmpl.suggested_models) {
+            setSelectedModels([...tmpl.suggested_models]);
+        }
     };
 
     useEffect(() => {
-        api.getProviderTemplates().then(setTemplates).catch(() => setTemplates([]));
+        api.getProviderTemplates().then((tmpls) => {
+            setTemplates(tmpls);
+            updateModelsForType("openai", tmpls);
+        }).catch(() => setTemplates([]));
     }, []);
 
     useEffect(() => {
@@ -63,6 +79,7 @@ export default function ProvidersPage() {
 
     const handleTypeChange = (selectedType: string) => {
         setType(selectedType);
+        updateModelsForType(selectedType);
         if (selectedType === "openai") setBaseUrl("https://api.openai.com/v1");
         else if (selectedType === "anthropic")
             setBaseUrl("https://api.anthropic.com");
@@ -109,6 +126,7 @@ export default function ProvidersPage() {
         setStatus("active");
         setMetadataText("");
         setError("");
+        updateModelsForType("openai");
         setShowModal(true);
     };
 
@@ -161,6 +179,7 @@ export default function ProvidersPage() {
                     type,
                     base_url: baseUrl,
                     api_key: apiKey,
+                    selected_models: selectedModels,
                     metadata,
                 });
             }
@@ -655,6 +674,38 @@ export default function ProvidersPage() {
                                     region (Bedrock/VertexAI), api_version (Azure), project (VertexAI)
                                 </small>
                             </div>
+
+                            {!editingProvider && (
+                                <div className="form-group" style={{ marginTop: "1rem", padding: "0.75rem", background: "rgba(59, 130, 246, 0.08)", borderRadius: "8px", border: "1px solid rgba(59, 130, 246, 0.2)" }}>
+                                    <label className="form-label" style={{ color: "#60a5fa", fontWeight: 600, display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.5rem" }}>
+                                        <Zap style={{ width: "14px", height: "14px" }} />
+                                        <span>一键自动配置模型目录与 1:1 默认路由</span>
+                                    </label>
+                                    <p style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginBottom: "0.6rem" }}>
+                                        保存后系统将自动为您注册勾选的在线模型，并自动建立 1:1 路由规则，无需手动分步配置：
+                                    </p>
+                                    <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+                                        {templates.find((t) => t.type === type)?.models?.map((m) => (
+                                            <label key={m.model_id} style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.8rem", cursor: "pointer", color: "var(--text-main)" }}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={selectedModels.includes(m.model_id)}
+                                                    onChange={(e) => {
+                                                        if (e.target.checked) {
+                                                            setSelectedModels([...selectedModels, m.model_id]);
+                                                        } else {
+                                                            setSelectedModels(selectedModels.filter((id) => id !== m.model_id));
+                                                        }
+                                                    }}
+                                                    style={{ accentColor: "#3b82f6" }}
+                                                />
+                                                <span style={{ fontWeight: 600 }}>{m.model_id}</span>
+                                                <span style={{ color: "var(--text-dim)", fontSize: "0.75rem" }}>({m.display_name})</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
 
                             <div
                                 style={{

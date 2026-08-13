@@ -4,19 +4,26 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 
+	domainModel "github.com/betta-labs/bettagate/internal/domain/model"
 	domainProvider "github.com/betta-labs/bettagate/internal/domain/provider"
+	domainRouting "github.com/betta-labs/bettagate/internal/domain/routing"
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	gatewayProvider "github.com/betta-labs/bettagate/internal/provider"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
+	"github.com/betta-labs/bettagate/internal/routing"
 	"github.com/go-chi/chi/v5"
 )
 
 type ProviderHandler struct {
-	repo       *postgres.ProviderRepository
-	invalidate func(providerID string) // drops the cached Provider instance, if wired
-	validate   func(pType gatewayProvider.ProviderType, cfg gatewayProvider.Config) error
+	repo        *postgres.ProviderRepository
+	routingRepo *postgres.RoutingRepository
+	modelRepo   *postgres.ModelRepository
+	resolver    routing.Resolver
+	invalidate  func(providerID string) // drops the cached Provider instance, if wired
+	validate    func(pType gatewayProvider.ProviderType, cfg gatewayProvider.Config) error
 }
 
 func NewProviderHandler(repo *postgres.ProviderRepository, invalidators ...func(providerID string)) *ProviderHandler {
@@ -27,6 +34,12 @@ func NewProviderHandler(repo *postgres.ProviderRepository, invalidators ...func(
 	return h
 }
 
+func (h *ProviderHandler) SetAutoRouting(routingRepo *postgres.RoutingRepository, modelRepo *postgres.ModelRepository, resolver routing.Resolver) {
+	h.routingRepo = routingRepo
+	h.modelRepo = modelRepo
+	h.resolver = resolver
+}
+
 // SetValidator registers a config-validation hook (dry-run factory) so
 // provider create/update fails fast instead of on the first request.
 func (h *ProviderHandler) SetValidator(fn func(pType gatewayProvider.ProviderType, cfg gatewayProvider.Config) error) {
@@ -34,14 +47,13 @@ func (h *ProviderHandler) SetValidator(fn func(pType gatewayProvider.ProviderTyp
 }
 
 type createProviderRequest struct {
-	OrgID   string                      `json:"organization_id"`
-	Name    string                      `json:"name"`
-	Type    domainProvider.ProviderType `json:"type"`
-	BaseURL string                      `json:"base_url"`
-	APIKey  string                      `json:"api_key"`
-	// Metadata is free-form JSON persisted verbatim. It is the foundation for
-	// future structured provider config (region, api_version, headers).
-	Metadata map[string]any `json:"metadata,omitempty"`
+	OrgID          string                      `json:"organization_id"`
+	Name           string                      `json:"name"`
+	Type           domainProvider.ProviderType `json:"type"`
+	BaseURL        string                      `json:"base_url"`
+	APIKey         string                      `json:"api_key"`
+	SelectedModels []string                    `json:"selected_models,omitempty"`
+	Metadata       map[string]any              `json:"metadata,omitempty"`
 }
 
 func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +108,43 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error",
 			fmt.Sprintf("failed to encrypt and save provider credential: %v", err), "credential_failed")
 		return
+	}
+
+	// Auto-create models & 1:1 default routing rules for selected models
+	if len(req.SelectedModels) > 0 {
+		for _, mID := range req.SelectedModels {
+			mID = strings.TrimSpace(mID)
+			if mID == "" {
+				continue
+			}
+			if h.modelRepo != nil {
+				_ = h.modelRepo.Create(r.Context(), &domainModel.Model{
+					OrgID:           p.OrgID,
+					ProviderID:      p.ID,
+					ProviderModelID: mID,
+					DisplayName:     mID,
+					Capabilities:    []string{"chat"},
+					Status:          "active",
+				})
+			}
+			if h.routingRepo != nil {
+				ruleName := mID
+				rule := &domainRouting.Rule{
+					OrgID:      p.OrgID,
+					Name:       &ruleName,
+					MatchModel: mID,
+					Strategy:   domainRouting.StrategyExplicit,
+					Status:     "active",
+					Targets: []domainRouting.Target{
+						{ProviderID: p.ID, ModelID: mID, Priority: 1, Weight: 100},
+					},
+				}
+				_ = h.routingRepo.Create(r.Context(), rule)
+				if h.resolver != nil {
+					h.resolver.RegisterRule(rule, routing.BuildRouteTargets(rule.Targets))
+				}
+			}
+		}
 	}
 
 	normalize.WriteJSON(w, http.StatusCreated, p)
