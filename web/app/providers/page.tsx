@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { api, Provider } from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
 import {
     Plus,
     Trash2,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 
 export default function ProvidersPage() {
+    const { t } = useI18n();
     const [providers, setProviders] = useState<Provider[]>([]);
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState("all");
@@ -79,6 +81,7 @@ export default function ProvidersPage() {
             setBaseUrl("https://api.baichuan-ai.com/v1");
         else if (selectedType === "hunyuan")
             setBaseUrl("https://api.hunyuan.cloud.tencent.com/v1");
+        else if (selectedType === "vertexai") setBaseUrl("us-central1");
     };
 
     const handleCreate = async (e: React.FormEvent) => {
@@ -143,7 +146,7 @@ export default function ProvidersPage() {
                             letterSpacing: "-0.02em",
                         }}
                     >
-                        Upstream AI Providers
+                        {t("providers.title")}
                     </h1>
                     <p
                         style={{
@@ -152,8 +155,7 @@ export default function ProvidersPage() {
                             marginTop: "0.25rem",
                         }}
                     >
-                        Central credential management & AES-256-GCM encrypted
-                        provider connections
+                        {t("providers.subtitle")}
                     </p>
                 </div>
                 <button
@@ -161,7 +163,7 @@ export default function ProvidersPage() {
                     className="btn btn-primary"
                 >
                     <Plus style={{ width: "16px", height: "16px" }} />
-                    Add Provider
+                    {t("providers.add")}
                 </button>
             </div>
 
@@ -421,7 +423,7 @@ export default function ProvidersPage() {
                         <form onSubmit={handleCreate}>
                             <div className="form-group">
                                 <label className="form-label">
-                                    Provider Name *
+                                    {t("common.name")} *
                                 </label>
                                 <input
                                     className="form-input"
@@ -434,7 +436,7 @@ export default function ProvidersPage() {
 
                             <div className="form-group">
                                 <label className="form-label">
-                                    Provider Type *
+                                    {t("providers.type")} *
                                 </label>
                                 <select
                                     className="form-select"
@@ -486,11 +488,12 @@ export default function ProvidersPage() {
                                     <option value="yi">零一万物 Yi</option>
                                     <option value="baichuan">百川 Baichuan</option>
                                     <option value="hunyuan">腾讯混元 Hunyuan</option>
+                                    <option value="vertexai">Google Vertex AI</option>
                                 </select>
                             </div>
 
                             <div className="form-group">
-                                <label className="form-label">Base URL *</label>
+                                <label className="form-label">{t("providers.baseUrl")} *</label>
                                 <input
                                     className="form-input"
                                     placeholder="https://api.openai.com/v1"
@@ -502,7 +505,7 @@ export default function ProvidersPage() {
 
                             <div className="form-group">
                                 <label className="form-label">
-                                    API Key / Secret * (Encrypted at Rest)
+                                    {t("providers.apiKey")} * ({t("providers.credentialsEncrypted")})
                                 </label>
                                 <input
                                     type="password"
@@ -527,7 +530,7 @@ export default function ProvidersPage() {
                                     onClick={() => setShowModal(false)}
                                     className="btn btn-secondary"
                                 >
-                                    Cancel
+                                    {t("common.cancel")}
                                 </button>
                                 <button
                                     type="submit"
@@ -536,7 +539,7 @@ export default function ProvidersPage() {
                                 >
                                     {submitting
                                         ? "Saving..."
-                                        : "Save Credential"}
+                                        : t("common.save")}
                                 </button>
                             </div>
                         </form>

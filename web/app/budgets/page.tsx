@@ -3,10 +3,12 @@
 import React, { useEffect, useState } from 'react';
 import { Wallet, Save, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { api, Budget, UsageSummary } from '../../lib/api';
+import { useI18n } from '../../lib/i18n';
 
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
 
 export default function BudgetsPage() {
+  const { t } = useI18n();
   const [budget, setBudget] = useState<Budget | null>(null);
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [limit, setLimit] = useState('100');
@@ -94,10 +96,10 @@ export default function BudgetsPage() {
       <header style={{ marginBottom: '2rem' }}>
         <h1 style={{ fontSize: '1.75rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
           <Wallet style={{ width: '24px', height: '24px', color: '#fbbf24' }} />
-          Budget Quotas
+          {t('budgets.title')}
         </h1>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-          Monthly financial guardrail: soft warning header at {budget ? Math.round((budget.soft_ratio || 0.8) * 100) : 80}%, hard block at 100%.
+          {t('budgets.subtitle')}
         </p>
       </header>
 
@@ -116,7 +118,7 @@ export default function BudgetsPage() {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
         {/* Current status */}
         <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Current Month Spend</p>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>{t('budgets.currentSpend')}</p>
           <h2 style={{ fontSize: '1.8rem', fontWeight: 700, marginTop: '0.35rem', color: overHard ? '#f87171' : overSoft ? '#fbbf24' : '#34d399' }}>
             ${spend.toFixed(4)}
           </h2>
@@ -130,16 +132,16 @@ export default function BudgetsPage() {
               </p>
             </>
           ) : (
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.75rem' }}>No budget configured — requests are never blocked.</p>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.75rem' }}>{t('budgets.noBudget')}</p>
           )}
         </div>
 
         {/* Config */}
         <div className="glass-card">
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500, marginBottom: '1rem' }}>Budget Configuration</p>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500, marginBottom: '1rem' }}>{t('budgets.config')}</p>
           <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>Monthly Limit (USD)</label>
+              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>{t('budgets.monthlyLimit')}</label>
               <input
                 type="number"
                 min="0"
@@ -150,7 +152,7 @@ export default function BudgetsPage() {
               />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>Soft Warning Ratio (0–1)</label>
+              <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.35rem' }}>{t('budgets.softRatio')}</label>
               <input
                 type="number"
                 min="0.01"
@@ -164,12 +166,12 @@ export default function BudgetsPage() {
             <div style={{ display: 'flex', gap: '0.75rem' }}>
               <button type="submit" disabled={saving} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 <Save style={{ width: '14px', height: '14px' }} />
-                {saving ? 'Saving…' : 'Save Budget'}
+                {saving ? 'Saving…' : t('budgets.save')}
               </button>
               {budget && (
                 <button type="button" onClick={handleDelete} className="btn btn-danger" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <Trash2 style={{ width: '14px', height: '14px' }} />
-                  Remove
+                  {t('budgets.remove')}
                 </button>
               )}
             </div>
@@ -185,7 +187,7 @@ export default function BudgetsPage() {
       )}
 
       <p style={{ color: 'var(--text-dim)', fontSize: '0.75rem', marginTop: '1.5rem' }}>
-        {loading ? 'Loading…' : `Organization: ${DEFAULT_ORG_ID}`}
+        {loading ? t('common.loading') : `${t('budgets.org')}: ${DEFAULT_ORG_ID}`}
       </p>
     </div>
   );

@@ -17,28 +17,32 @@ import {
   Bell,
   Wallet,
   FileText,
+  FolderKanban,
   ExternalLink,
   LogOut,
   User,
 } from 'lucide-react';
 import { api, User as UserType } from '../lib/api';
+import { I18nProvider, LanguageSwitcher, useI18n } from '../lib/i18n';
 
 const navItems = [
-  { name: 'Overview', href: '/', icon: LayoutDashboard },
-  { name: 'Organizations', href: '/organizations', icon: Building2 },
-  { name: 'Applications', href: '/applications', icon: LayoutGrid },
-  { name: 'Providers', href: '/providers', icon: Server },
-  { name: 'API Keys', href: '/api-keys', icon: KeyRound },
-  { name: 'Routing Rules', href: '/routing', icon: GitFork },
-  { name: 'Models', href: '/models', icon: Boxes },
-  { name: 'Guardrails', href: '/guardrails', icon: ShieldAlert },
-  { name: 'Webhooks', href: '/webhooks', icon: Bell },
-  { name: 'Budgets', href: '/budgets', icon: Wallet },
-  { name: 'Prompts', href: '/prompts', icon: FileText },
-  { name: 'Usage & Logs', href: '/usage', icon: BarChart3 },
+  { nameKey: 'nav.overview', href: '/', icon: LayoutDashboard },
+  { nameKey: 'nav.organizations', href: '/organizations', icon: Building2 },
+  { nameKey: 'nav.applications', href: '/applications', icon: LayoutGrid },
+  { nameKey: 'nav.providers', href: '/providers', icon: Server },
+  { nameKey: 'nav.apiKeys', href: '/api-keys', icon: KeyRound },
+  { nameKey: 'nav.routing', href: '/routing', icon: GitFork },
+  { nameKey: 'nav.models', href: '/models', icon: Boxes },
+  { nameKey: 'nav.guardrails', href: '/guardrails', icon: ShieldAlert },
+  { nameKey: 'nav.webhooks', href: '/webhooks', icon: Bell },
+  { nameKey: 'nav.budgets', href: '/budgets', icon: Wallet },
+  { nameKey: 'nav.prompts', href: '/prompts', icon: FileText },
+  { nameKey: 'nav.projects', href: '/projects', icon: FolderKanban },
+  { nameKey: 'nav.usage', href: '/usage', icon: BarChart3 },
 ];
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+function Shell({ children }: { children: React.ReactNode }) {
+  const { t } = useI18n();
   const [currentUser, setCurrentUser] = useState<UserType | null>(null);
 
   useEffect(() => {
@@ -122,7 +126,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     className="nav-link"
                   >
                     <Icon style={{ width: '18px', height: '18px' }} />
-                    {item.name}
+                    {t(item.nameKey)}
                   </Link>
                 );
               })}
@@ -167,7 +171,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   className="btn btn-secondary"
                   style={{ width: '100%', padding: '0.45rem', fontSize: '0.75rem', justifyContent: 'center' }}
                 >
-                  Sign in with SSO
+                  {t('login.sso')}
                 </Link>
               </div>
             )}
@@ -187,8 +191,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10b981', boxShadow: '0 0 8px #10b981' }} />
-                <span>Gateway Healthy</span>
+                <span>{t('layout.gatewayHealthy')}</span>
               </div>
+              <LanguageSwitcher />
               <a
                 href="http://localhost:8081/healthz"
                 target="_blank"
@@ -207,5 +212,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </div>
       </body>
     </html>
+  );
+}
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <I18nProvider>
+      <Shell>{children}</Shell>
+    </I18nProvider>
   );
 }

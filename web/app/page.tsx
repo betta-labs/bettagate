@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { api, Provider, UsageSummary, UsageEvent, TimeseriesPoint } from '../lib/api';
 import { Activity, Server, KeyRound, DollarSign, ArrowUpRight, Zap, RefreshCw } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 
 export default function OverviewPage() {
+  const { t } = useI18n();
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [recentEvents, setRecentEvents] = useState<UsageEvent[]>([]);
@@ -47,14 +49,14 @@ export default function OverviewPage() {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Dashboard Overview</h1>
+          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{t('overview.title')}</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            Real-time infrastructure health, token consumption, and routing telemetry
+            {t('overview.subtitle')}
           </p>
         </div>
         <button onClick={loadData} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           <RefreshCw style={{ width: '14px', height: '14px', animation: loading ? 'spin 1s linear infinite' : 'none' }} />
-          Refresh
+          {t('common.refresh')}
         </button>
       </div>
 
@@ -63,7 +65,7 @@ export default function OverviewPage() {
         <div className="glass-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Total Requests</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>{t('overview.totalRequests')}</p>
               <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
                 {totalRequests.toLocaleString()}
               </h2>
@@ -81,7 +83,7 @@ export default function OverviewPage() {
         <div className="glass-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Active Providers</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>{t('overview.activeProviders')}</p>
               <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
                 {activeProvidersCount} <span style={{ fontSize: '1rem', color: 'var(--text-dim)', fontWeight: 400 }}>/ {providers.length}</span>
               </h2>
@@ -98,7 +100,7 @@ export default function OverviewPage() {
         <div className="glass-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Token Consumption</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>{t('overview.tokens')}</p>
               <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
                 {(totalTokens / 1000).toFixed(1)}k
               </h2>
@@ -115,7 +117,7 @@ export default function OverviewPage() {
         <div className="glass-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>Est. Cost (USD)</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 500 }}>{t('overview.estCost')}</p>
               <h2 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.35rem', letterSpacing: '-0.02em' }}>
                 ${totalCost.toFixed(4)}
               </h2>
@@ -174,10 +176,10 @@ export default function OverviewPage() {
         {/* Usage Trends */}
         <div className="glass-card" style={{ marginBottom: '1.5rem' }}>
           <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border)' }}>
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Usage Trends (14d)</h3>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>{t('overview.trends')}</h3>
           </div>
           {timeseries.length === 0 ? (
-            <p style={{ color: 'var(--text-dim)', padding: '2rem', textAlign: 'center' }}>No usage data yet.</p>
+            <p style={{ color: 'var(--text-dim)', padding: '2rem', textAlign: 'center' }}>{t('overview.noData')}</p>
           ) : (
             <div style={{ padding: '1.25rem 1.5rem' }}>
               <div style={{ display: 'flex', alignItems: 'flex-end', gap: '4px', height: '140px' }}>
@@ -198,15 +200,15 @@ export default function OverviewPage() {
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginTop: '1rem' }}>
                 <div>
-                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Total Requests</p>
+                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{t('overview.totalRequests')}</p>
                   <p style={{ fontWeight: 700 }}>{timeseries.reduce((s, p) => s + p.requests, 0).toLocaleString()}</p>
                 </div>
                 <div>
-                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Cost</p>
+                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{t('overview.totalCost')}</p>
                   <p style={{ fontWeight: 700, color: '#fbbf24' }}>${timeseries.reduce((s, p) => s + p.cost, 0).toFixed(2)}</p>
                 </div>
                 <div>
-                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Error Rate</p>
+                  <p style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{t('overview.errorRate')}</p>
                   <p style={{ fontWeight: 700, color: '#f87171' }}>
                     {(() => {
                       const r = timeseries.reduce((s, p) => s + p.requests, 0);
@@ -223,8 +225,8 @@ export default function OverviewPage() {
         {/* Live Request Log Stream */}
         <div className="glass-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Recent Audit Telemetry</h3>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Latest 10 Events</span>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>{t('overview.recent')}</h3>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{t('overview.latestEvents')}</span>
           </div>
           {recentEvents.length === 0 ? (
             <p style={{ color: 'var(--text-dim)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem 0' }}>

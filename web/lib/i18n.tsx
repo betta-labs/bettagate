@@ -1,0 +1,276 @@
+'use client';
+
+import React, { createContext, useContext, useEffect, useState } from 'react';
+
+export type Lang = 'en' | 'zh';
+
+const en = {
+  // Nav
+  'nav.overview': 'Overview',
+  'nav.organizations': 'Organizations',
+  'nav.applications': 'Applications',
+  'nav.providers': 'Providers',
+  'nav.apiKeys': 'API Keys',
+  'nav.routing': 'Routing Rules',
+  'nav.models': 'Models',
+  'nav.guardrails': 'Guardrails',
+  'nav.webhooks': 'Webhooks',
+  'nav.budgets': 'Budgets',
+  'nav.prompts': 'Prompts',
+  'nav.projects': 'Projects',
+  'nav.usage': 'Usage & Logs',
+  // Common
+  'common.save': 'Save',
+  'common.create': 'Create',
+  'common.delete': 'Delete',
+  'common.cancel': 'Cancel',
+  'common.refresh': 'Refresh',
+  'common.loading': 'Loading…',
+  'common.close': 'Close',
+  'common.name': 'Name',
+  'common.status': 'Status',
+  'common.actions': 'Actions',
+  'common.optional': '(optional)',
+  'common.error': 'Error',
+  'common.description': 'Description',
+  'layout.gatewayHealthy': 'Gateway Healthy',
+  // Login
+  'login.title': 'Sign in to BettaGate',
+  'login.subtitle': 'Enterprise AI Gateway console',
+  'login.sso': 'Continue with SSO',
+  'login.mock': 'Continue with mock login (dev)',
+  'login.console': 'BettaGate Console',
+  'login.github': 'Continue with GitHub',
+  'login.google': 'Continue with Google',
+  'login.loading': 'Loading SSO Providers...',
+  'login.protected': 'Protected by AES-256 & EdDSA JWT Sessions',
+  'login.email': 'Email',
+  'login.password': 'Password',
+  // Overview
+  'overview.title': 'Dashboard Overview',
+  'overview.subtitle': 'Real-time infrastructure health, token consumption, and routing telemetry',
+  'overview.totalRequests': 'Total Requests',
+  'overview.activeProviders': 'Active Providers',
+  'overview.tokens': 'Token Consumption',
+  'overview.estCost': 'Est. Cost (USD)',
+  'overview.trends': 'Usage Trends (14d)',
+  'overview.noData': 'No usage data yet.',
+  'overview.recent': 'Recent Audit Telemetry',
+  'overview.latestEvents': 'Latest 10 Events',
+  'overview.totalCost': 'Cost',
+  'overview.errorRate': 'Error Rate',
+  // Budgets
+  'budgets.title': 'Budget Quotas',
+  'budgets.subtitle': 'Monthly financial guardrail: soft warning header at 80%, hard block at 100%.',
+  'budgets.currentSpend': 'Current Month Spend',
+  'budgets.noBudget': 'No budget configured — requests are never blocked.',
+  'budgets.config': 'Budget Configuration',
+  'budgets.monthlyLimit': 'Monthly Limit (USD)',
+  'budgets.softRatio': 'Soft Warning Ratio (0–1)',
+  'budgets.save': 'Save Budget',
+  'budgets.remove': 'Remove',
+  'budgets.saved': 'Budget saved',
+  'budgets.removed': 'Budget removed',
+  'budgets.org': 'Organization',
+  // Providers
+  'providers.title': 'Providers',
+  'providers.subtitle': 'Upstream model providers with encrypted credentials.',
+  'providers.add': 'Add Provider',
+  'providers.type': 'Type',
+  'providers.baseUrl': 'Base URL',
+  'providers.apiKey': 'API Key',
+  'providers.credentialsEncrypted': 'Credentials are encrypted at rest.',
+  'providers.deleteConfirm': 'Delete provider',
+  // Usage
+  'usage.title': 'Usage Telemetry & Audit Logs',
+  'usage.subtitle': 'Enterprise request logging, token accounting, and privacy-first non-prompt auditing',
+  'usage.costByApp': 'Cost by Application (30d)',
+  'usage.noAppAttribution': 'No app attribution yet — bind API keys to applications to see per-app costs.',
+  'usage.requests': 'Requests',
+  'usage.tokens': 'Tokens',
+  'usage.cost': 'Cost (USD)',
+  'usage.logsTitle': 'Request Stream Audit Logs',
+  'usage.noLogs': 'No request logs recorded yet.',
+  'usage.requestId': 'Request ID',
+  'usage.time': 'Time',
+  'usage.model': 'Model',
+  'usage.tokensInOut': 'Input / Output Tokens',
+  'usage.latency': 'Latency',
+  // Prompts
+  'prompts.title': 'Prompt Templates',
+  'prompts.subtitle': 'Versioned templates with {{variable}} placeholders. Send X-BettaGate-Prompt-ID to inject.',
+  'prompts.create': 'Create Prompt',
+  'prompts.variables': 'Variables (comma separated)',
+  'prompts.versions': 'Versions',
+  'prompts.newVersion': 'New version template',
+  'prompts.saveVersion': '+ Save New Version',
+  'prompts.deleteConfirm': 'Delete prompt',
+};
+
+const zh: Record<string, string> = {
+  // Nav
+  'nav.overview': '总览',
+  'nav.organizations': '组织',
+  'nav.applications': '应用',
+  'nav.providers': 'Provider',
+  'nav.apiKeys': 'API 密钥',
+  'nav.routing': '路由规则',
+  'nav.models': '模型',
+  'nav.guardrails': '安全护栏',
+  'nav.webhooks': 'Webhook',
+  'nav.budgets': '预算',
+  'nav.prompts': '提示词模板',
+  'nav.projects': '项目',
+  'nav.usage': '用量与日志',
+  // Common
+  'common.save': '保存',
+  'common.create': '创建',
+  'common.delete': '删除',
+  'common.cancel': '取消',
+  'common.refresh': '刷新',
+  'common.loading': '加载中…',
+  'common.close': '关闭',
+  'common.name': '名称',
+  'common.status': '状态',
+  'common.actions': '操作',
+  'common.optional': '（可选）',
+  'common.error': '错误',
+  'common.description': '描述',
+  'layout.gatewayHealthy': '网关健康',
+  // Login
+  'login.title': '登录 BettaGate',
+  'login.subtitle': '企业 AI 网关控制台',
+  'login.sso': '使用 SSO 登录',
+  'login.mock': '使用 mock 登录（开发）',
+  'login.console': 'BettaGate 控制台',
+  'login.github': '使用 GitHub 继续',
+  'login.google': '使用 Google 继续',
+  'login.loading': '加载 SSO Provider...',
+  'login.protected': '由 AES-256 与 EdDSA JWT 会话保护',
+  'login.email': '邮箱',
+  'login.password': '密码',
+  // Overview
+  'overview.title': '总览',
+  'overview.subtitle': '基础设施健康、Token 消耗与路由遥测',
+  'overview.totalRequests': '总请求数',
+  'overview.activeProviders': '活跃 Provider',
+  'overview.tokens': 'Token 消耗',
+  'overview.estCost': '预估成本 (USD)',
+  'overview.trends': '用量趋势 (14 天)',
+  'overview.noData': '暂无用量数据。',
+  'overview.recent': '最近审计遥测',
+  'overview.latestEvents': '最近 10 条事件',
+  'overview.totalCost': '成本',
+  'overview.errorRate': '错误率',
+  // Budgets
+  'budgets.title': '预算配额',
+  'budgets.subtitle': '月度财务护栏：达到 80% 发软警告头，达到 100% 硬拦截。',
+  'budgets.currentSpend': '当月消费',
+  'budgets.noBudget': '未配置预算 — 请求不会被拦截。',
+  'budgets.config': '预算配置',
+  'budgets.monthlyLimit': '月度限额 (USD)',
+  'budgets.softRatio': '软警告比例 (0–1)',
+  'budgets.save': '保存预算',
+  'budgets.remove': '移除',
+  'budgets.saved': '预算已保存',
+  'budgets.removed': '预算已移除',
+  'budgets.org': '组织',
+  // Providers
+  'providers.title': 'Provider',
+  'providers.subtitle': '上游模型服务商，凭证加密存储。',
+  'providers.add': '添加 Provider',
+  'providers.type': '类型',
+  'providers.baseUrl': 'Base URL',
+  'providers.apiKey': 'API Key',
+  'providers.credentialsEncrypted': '凭证已加密存储。',
+  'providers.deleteConfirm': '删除 Provider',
+  // Usage
+  'usage.title': '用量遥测与审计日志',
+  'usage.subtitle': '企业请求日志、Token 计量与隐私优先的审计',
+  'usage.costByApp': '按应用成本（30 天）',
+  'usage.noAppAttribution': '暂无应用归因 — 将 API Key 绑定到应用以查看按应用成本。',
+  'usage.requests': '请求数',
+  'usage.tokens': 'Token',
+  'usage.cost': '成本 (USD)',
+  'usage.logsTitle': '请求流审计日志',
+  'usage.noLogs': '暂无请求日志。',
+  'usage.requestId': '请求 ID',
+  'usage.time': '时间',
+  'usage.model': '模型',
+  'usage.tokensInOut': '输入 / 输出 Token',
+  'usage.latency': '延迟',
+  // Prompts
+  'prompts.title': '提示词模板',
+  'prompts.subtitle': '带 {{variable}} 占位符的版本化模板。发送 X-BettaGate-Prompt-ID 头注入。',
+  'prompts.create': '创建提示词',
+  'prompts.variables': '变量（逗号分隔）',
+  'prompts.versions': '版本',
+  'prompts.newVersion': '新版本模板',
+  'prompts.saveVersion': '+ 保存新版本',
+  'prompts.deleteConfirm': '删除提示词',
+};
+
+const dictionaries: Record<Lang, Record<string, string>> = { en, zh };
+
+interface I18nValue {
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  t: (key: string) => string;
+}
+
+const I18nContext = createContext<I18nValue>({
+  lang: 'en',
+  setLang: () => {},
+  t: (k) => en[k] ?? k,
+});
+
+export function I18nProvider({ children }: { children: React.ReactNode }) {
+  const [lang, setLangState] = useState<Lang>('en');
+
+  useEffect(() => {
+    let detected: Lang = 'en';
+    try {
+      const saved = localStorage.getItem('bettagate_lang') as Lang | null;
+      if (saved === 'en' || saved === 'zh') {
+        setLangState(saved);
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.language?.toLowerCase().startsWith('zh')) {
+        detected = 'zh';
+      }
+    } catch {}
+    setLangState(detected);
+  }, []);
+
+  const setLang = (l: Lang) => {
+    setLangState(l);
+    try {
+      localStorage.setItem('bettagate_lang', l);
+    } catch {}
+  };
+
+  const t = (key: string) => dictionaries[lang][key] ?? en[key] ?? key;
+  return <I18nContext.Provider value={{ lang, setLang, t }}>{children}</I18nContext.Provider>;
+}
+
+export const useI18n = () => useContext(I18nContext);
+
+export function LanguageSwitcher() {
+  const { lang, setLang } = useI18n();
+  return (
+    <button
+      onClick={() => setLang(lang === 'en' ? 'zh' : 'en')}
+      style={{
+        background: 'rgba(255,255,255,0.06)',
+        border: '1px solid var(--border)',
+        color: 'var(--text-muted)',
+        borderRadius: '6px',
+        padding: '0.35rem 0.6rem',
+        fontSize: '0.75rem',
+        cursor: 'pointer',
+      }}
+    >
+      {lang === 'en' ? '中文' : 'EN'}
+    </button>
+  );
+}

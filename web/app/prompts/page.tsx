@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Plus, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 import { api, Prompt, PromptVersion } from '../../lib/api';
+import { useI18n } from '../../lib/i18n';
 
 export default function PromptsPage() {
+  const { t } = useI18n();
   const [prompts, setPrompts] = useState<Prompt[]>([]);
   const [name, setName] = useState('');
   const [template, setTemplate] = useState('');
@@ -81,7 +83,7 @@ export default function PromptsPage() {
       <header style={{ marginBottom: '2rem' }}>
         <h1 style={{ fontSize: '1.75rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
           <FileText style={{ width: '24px', height: '24px', color: '#34d399' }} />
-          Prompt Templates
+          {t('prompts.title')}
         </h1>
         <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
           Versioned templates with <code style={{ background: 'rgba(255,255,255,0.08)', padding: '0 0.3rem', borderRadius: '4px' }}>{'{{variable}}'}</code> placeholders.
@@ -95,11 +97,11 @@ export default function PromptsPage() {
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1.5rem', alignItems: 'start' }}>
         <div className="glass-card">
-          <p style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '1rem' }}>Create Prompt</p>
+          <p style={{ fontSize: '0.85rem', fontWeight: 600, marginBottom: '1rem' }}>{t('prompts.create')}</p>
           <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
             <input className="form-input" placeholder="Name (e.g. support-reply)" value={name} onChange={(e) => setName(e.target.value)} required />
             <textarea className="form-input" rows={5} placeholder="Template with {{variable}} placeholders" value={template} onChange={(e) => setTemplate(e.target.value)} required style={{ fontFamily: 'monospace', fontSize: '0.85rem' }} />
-            <input className="form-input" placeholder="Variables (comma separated, optional)" value={variables} onChange={(e) => setVariables(e.target.value)} />
+            <input className="form-input" placeholder={`${t('prompts.variables')} ${t('common.optional')}`} value={variables} onChange={(e) => setVariables(e.target.value)} />
             <button type="submit" className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', justifyContent: 'center' }}>
               <Plus style={{ width: '14px', height: '14px' }} /> Create
             </button>
@@ -135,8 +137,8 @@ export default function PromptsPage() {
                         <span style={{ color: 'var(--text-muted)', marginLeft: '0.75rem', whiteSpace: 'pre-wrap', fontFamily: 'monospace' }}>{v.template}</span>
                       </div>
                     ))}
-                    <textarea className="form-input" rows={3} placeholder="New version template" value={newVersionTemplate} onChange={(e) => setNewVersionTemplate(e.target.value)} style={{ fontFamily: 'monospace', fontSize: '0.8rem' }} />
-                    <button onClick={() => handleAddVersion(p.id)} className="btn btn-secondary" style={{ alignSelf: 'flex-start' }}>+ Save New Version</button>
+                    <textarea className="form-input" rows={3} placeholder={t('prompts.newVersion')} value={newVersionTemplate} onChange={(e) => setNewVersionTemplate(e.target.value)} style={{ fontFamily: 'monospace', fontSize: '0.8rem' }} />
+                    <button onClick={() => handleAddVersion(p.id)} className="btn btn-secondary" style={{ alignSelf: 'flex-start' }}>{t('prompts.saveVersion')}</button>
                   </div>
                 )}
               </div>

@@ -49,6 +49,12 @@
 | Prompt 管理与版本化 | ✅ | `prompts` + `prompt_versions` 表（迁移 000012，不可变版本快照）；CRUD/版本 API（含 org 读写权限）；管线经 `X-BettaGate-Prompt-ID` + `X-BettaGate-Prompt-Variables` 头渲染 `{{var}}` 并前置 system 消息（缺失变量显式报错）；Web Prompts 页面 |
 | 语义缓存增强（精确匹配） | ✅ | `cache.ExactCache`（确定性 key：org+model+匿名消息指纹，TTL/淘汰）；管线**先精确后语义**，精确命中零嵌入成本；命中事件标注 `cache_type=exact/semantic`；无嵌入配置时仅启用精确缓存 |
 | 分析型 Dashboard | ✅ | `GET /api/v1/usage/timeseries`（按天 requests/tokens/cost/errors，支持跨 org 聚合）；Overview 页新增 14 天用量柱状图（错误率>5% 变红）与请求/成本/错误率汇总 |
+| VertexAI 原生适配 | ✅ | Google Service Account OAuth2（RS256 JWT → token 缓存）+ AI Platform `generateContent`/`streamGenerateContent`/`embedContent`，含 tools/vision 转换；迁移 000013；凭证=服务账号 JSON（已加密存储） |
+| 数据保留 / GDPR | ✅ | `BG_RETENTION_DAYS` 定时清理 `usage_events`/`admin_events`（每日任务）；`docs/compliance.md` 提供 SOC2 TSC 控制映射与 GDPR 说明（默认不存 prompt 全文、PII 脱敏、保留策略） |
+| 分布式健康状态共享 | ✅ | `HealthStateStore`（Redis：down 标记带 TTL、恢复即清除）；HealthProber 探活结果写入共享存储，pipeline `lookupProvider` 对共享不健康 Provider 直接跳过（多副本一致路由）；含 fake store 探活测试 |
+| 审计导出 | ✅ | `GET /api/v1/audit/export` CSV（平台管理员；created_at/actor/action/resource/detail），审计归档与合规取数就绪 |
+| 项目级团队层（v1） | ✅ | `projects` 表（迁移 000014）+ CRUD API（org 读写权限）；API Key 可绑定 `project_id`（创建/更新）；`GET /api/v1/usage/projects` 按项目聚合请求/token/成本（经 key→project JOIN）；Web Projects 页面 |
+| i18n（v1） | ✅ | 轻量无依赖 i18n 基础设施（en/zh 字典 + `I18nProvider` + `useI18n` + 语言切换器，localStorage 持久化、默认跟随浏览器语言）；已接入布局/导航、login、overview、budgets、providers、usage、prompts；其余页面可继续扩展字典 |
 
 ---
 

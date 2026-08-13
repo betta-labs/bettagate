@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { api, UsageSummary, UsageEvent, AppUsageSummary } from '../../lib/api';
 import { BarChart3, Clock, KeyRound, ShieldCheck, Activity, RefreshCw } from 'lucide-react';
+import { useI18n } from '../../lib/i18n';
 
 export default function UsagePage() {
+  const { t } = useI18n();
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [logs, setLogs] = useState<UsageEvent[]>([]);
   const [appBreakdown, setAppBreakdown] = useState<AppUsageSummary[]>([]);
@@ -37,9 +39,9 @@ export default function UsagePage() {
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>Usage Telemetry & Audit Logs</h1>
+          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{t('usage.title')}</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            Enterprise request logging, token accounting, and privacy-first non-prompt auditing
+            {t('usage.subtitle')}
           </p>
         </div>
         <button onClick={loadData} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
@@ -79,20 +81,20 @@ export default function UsagePage() {
       {/* Cost by Application */}
       <div className="glass-card" style={{ padding: 0, overflow: 'hidden', marginBottom: '1.5rem' }}>
         <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border)' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Cost by Application (30d)</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>{t('usage.costByApp')}</h3>
         </div>
         {appBreakdown.length === 0 ? (
           <p style={{ color: 'var(--text-dim)', padding: '2rem', textAlign: 'center' }}>
-            No app attribution yet — bind API keys to applications to see per-app costs.
+            {t('usage.noAppAttribution')}
           </p>
         ) : (
           <table className="data-table">
             <thead>
               <tr>
-                <th>Application</th>
-                <th>Requests</th>
-                <th>Tokens</th>
-                <th>Cost (USD)</th>
+                <th>{t('common.name')}</th>
+                <th>{t('usage.requests')}</th>
+                <th>{t('usage.tokens')}</th>
+                <th>{t('usage.cost')}</th>
               </tr>
             </thead>
             <tbody>
@@ -112,7 +114,7 @@ export default function UsagePage() {
       {/* Audit Log Table */}
       <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
         <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Request Stream Audit Logs</h3>
+          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>{t('usage.logsTitle')}</h3>
           <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>No raw prompts or completions stored by default</span>
         </div>
 
@@ -121,18 +123,18 @@ export default function UsagePage() {
         ) : logs.length === 0 ? (
           <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
             <BarChart3 style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--text-dim)' }} />
-            <p style={{ fontSize: '0.95rem', fontWeight: 500 }}>No request logs recorded yet.</p>
+            <p style={{ fontSize: '0.95rem', fontWeight: 500 }}>{t('usage.noLogs')}</p>
           </div>
         ) : (
           <table className="data-table">
             <thead>
               <tr>
-                <th>Request ID</th>
-                <th>Time</th>
-                <th>Status</th>
-                <th>Model</th>
-                <th>Input / Output Tokens</th>
-                <th>Latency</th>
+                <th>{t('usage.requestId')}</th>
+                <th>{t('usage.time')}</th>
+                <th>{t('common.status')}</th>
+                <th>{t('usage.model')}</th>
+                <th>{t('usage.tokensInOut')}</th>
+                <th>{t('usage.latency')}</th>
               </tr>
             </thead>
             <tbody>

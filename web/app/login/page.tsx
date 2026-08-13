@@ -3,8 +3,10 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck, Github, Globe, Lock, ArrowRight } from 'lucide-react';
 import { api } from '../../lib/api';
+import { useI18n } from '../../lib/i18n';
 
 export default function LoginPage() {
+  const { t } = useI18n();
   const [providers, setProviders] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
 
@@ -67,17 +69,17 @@ export default function LoginPage() {
               WebkitTextFillColor: 'transparent',
             }}
           >
-            BettaGate Console
+            {t('login.console')}
           </h1>
           <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-            Enterprise AI Gateway Single Sign-On
+            {t('login.subtitle')}
           </p>
         </div>
 
         {/* SSO Action Buttons */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.75rem' }}>
           {loading ? (
-            <p style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>Loading SSO Providers...</p>
+            <p style={{ textAlign: 'center', color: 'var(--text-dim)', fontSize: '0.85rem' }}>{t('login.loading')}</p>
           ) : (
             <>
               {providers.some((p) => p.id === 'github') && (
@@ -87,7 +89,7 @@ export default function LoginPage() {
                   style={{ width: '100%', padding: '0.75rem', justifyContent: 'center', fontSize: '0.9rem' }}
                 >
                   <Github style={{ width: '18px', height: '18px' }} />
-                  Continue with GitHub
+                  {t('login.github')}
                 </button>
               )}
 
@@ -98,7 +100,7 @@ export default function LoginPage() {
                   style={{ width: '100%', padding: '0.75rem', justifyContent: 'center', fontSize: '0.9rem' }}
                 >
                   <Globe style={{ width: '18px', height: '18px' }} />
-                  Continue with Google
+                  {t('login.google')}
                 </button>
               )}
 
@@ -109,7 +111,7 @@ export default function LoginPage() {
                 style={{ width: '100%', padding: '0.75rem', justifyContent: 'center', fontSize: '0.9rem' }}
               >
                 <Lock style={{ width: '18px', height: '18px' }} />
-                Sign in as Admin (SSO Demo)
+                {t('login.mock')}
                 <ArrowRight style={{ width: '16px', height: '16px' }} />
               </button>
             </>
@@ -117,7 +119,7 @@ export default function LoginPage() {
         </div>
 
         <div style={{ textAlign: 'center', borderTop: '1px solid var(--border)', paddingTop: '1.25rem', fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-          <span>Protected by AES-256 & EdDSA JWT Sessions</span>
+          <span>{t('login.protected')}</span>
         </div>
       </div>
     </div>
