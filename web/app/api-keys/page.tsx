@@ -2,7 +2,16 @@
 
 import React, { useEffect, useState } from 'react';
 import { api, APIKey } from '../../lib/api';
-import { Plus, KeyRound, Copy, Check, ShieldAlert, X } from 'lucide-react';
+import { Plus, KeyRound, Copy, Check, ShieldAlert, Trash2 } from 'lucide-react';
+import {
+  PageHeader,
+  Card,
+  Badge,
+  Button,
+  Modal,
+  EmptyState,
+  LoadingSpinner,
+} from '../../components/ui';
 
 export default function APIKeysPage() {
   const [keys, setKeys] = useState<APIKey[]>([]);
@@ -37,7 +46,7 @@ export default function APIKeysPage() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!name) {
+    if (!name.trim()) {
       setError('Key name is required');
       return;
     }
@@ -81,177 +90,171 @@ export default function APIKeysPage() {
 
   return (
     <div>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
-        <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>API Key Management</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-            Issue client credentials with 192-bit SHA-256 entropy & constant-time validation
-          </p>
-        </div>
-        <button onClick={() => setShowModal(true)} className="btn btn-primary">
-          <Plus style={{ width: '16px', height: '16px' }} />
-          Issue New API Key
-        </button>
-      </div>
+      <PageHeader
+        title="API Keys"
+        subtitle="Manage access keys for client applications, employees, and downstream services."
+        badge={`${keys.length} Keys`}
+        action={
+          <Button variant="primary" icon={<Plus style={{ width: '16px', height: '16px' }} />} onClick={() => setShowModal(true)}>
+            Create API Key
+          </Button>
+        }
+      />
 
-      {/* Keys Table Card */}
-      <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-        {loading ? (
-          <p style={{ color: 'var(--text-dim)', textAlign: 'center', padding: '3rem 0' }}>Loading keys...</p>
-        ) : keys.length === 0 ? (
-          <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-            <KeyRound style={{ width: '36px', height: '36px', margin: '0 auto 1rem auto', color: 'var(--text-dim)' }} />
-            <p style={{ fontSize: '0.95rem', fontWeight: 500 }}>No API keys issued yet.</p>
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-dim)', marginTop: '0.25rem' }}>
-              Click "Issue New API Key" above to generate a client credential.
-            </p>
+      {/* Raw Key Newly Generated Banner */}
+      {createdRawKey && (
+        <Card style={{ backgroundColor: 'rgba(16, 185, 129, 0.1)', borderColor: 'rgba(16, 185, 129, 0.3)', marginBottom: '1.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '1rem' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#10b981', fontWeight: 600, fontSize: '0.95rem' }}>
+                <Check style={{ width: '18px', height: '18px' }} />
+                <span>API Key Generated Successfully!</span>
+              </div>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.3rem' }}>
+                Please save this secret key immediately. For security reasons, you will not be able to view it again.
+              </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <code style={{ padding: '0.5rem 0.8rem', background: '#090d16', border: '1px solid var(--border)', borderRadius: '6px', fontSize: '0.85rem', color: '#10b981', fontFamily: 'monospace' }}>
+                  {createdRawKey}
+                </code>
+                <Button variant="secondary" icon={copied ? <Check style={{ width: '14px', height: '14px', color: '#10b981' }} /> : <Copy style={{ width: '14px', height: '14px' }} />} onClick={() => copyToClipboard(createdRawKey)}>
+                  {copied ? 'Copied!' : 'Copy Key'}
+                </Button>
+              </div>
+            </div>
+            <button onClick={() => setCreatedRawKey(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              Dismiss
+            </button>
           </div>
-        ) : (
-          <table className="data-table">
+        </Card>
+      )}
+
+      {/* Content Table / Empty State */}
+      {loading ? (
+        <LoadingSpinner label="Loading API Keys..." />
+      ) : keys.length === 0 ? (
+        <EmptyState
+          icon={<KeyRound style={{ width: '32px', height: '32px' }} />}
+          title="No API Keys Generated Yet"
+          description="Generate an API key to allow client applications, developers, or LLM SDKs to authenticate against BettaGate."
+          actionText="Generate API Key"
+          onAction={() => setShowModal(true)}
+        />
+      ) : (
+        <Card style={{ padding: 0, overflow: 'hidden' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
             <thead>
-              <tr>
-                <th>Key Name</th>
-                <th>Masked Key</th>
-                <th>Status</th>
-                <th>Created At</th>
-                <th>Last Used</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
+              <tr style={{ borderBottom: '1px solid var(--border)', backgroundColor: 'rgba(255, 255, 255, 0.02)' }}>
+                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>Name</th>
+                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>Key Hint</th>
+                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>Monthly Budget</th>
+                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>Status</th>
+                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>Created At</th>
+                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {keys.map((k) => (
-                <tr key={k.id}>
-                  <td style={{ fontWeight: 600 }}>{k.name}</td>
-                  <td style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>{k.masked_key}</td>
-                  <td>
-                    <span className={`badge badge-${k.status}`}>{k.status}</span>
+                <tr key={k.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '0.9rem 1.25rem', fontWeight: 600, color: 'var(--text-main)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <KeyRound style={{ width: '16px', height: '16px', color: '#8b5cf6' }} />
+                      <span>{k.name}</span>
+                    </div>
                   </td>
-                  <td style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>
+                  <td style={{ padding: '0.9rem 1.25rem', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                    {k.key_prefix}...{k.key_hash ? k.key_hash.slice(-4) : '****'}
+                  </td>
+                  <td style={{ padding: '0.9rem 1.25rem', color: 'var(--text-muted)' }}>
+                    {k.monthly_budget_usd ? `$${k.monthly_budget_usd.toFixed(2)}/mo` : 'Unlimited'}
+                  </td>
+                  <td style={{ padding: '0.9rem 1.25rem' }}>
+                    <Badge variant={k.status === 'active' ? 'active' : 'disabled'}>
+                      {k.status}
+                    </Badge>
+                  </td>
+                  <td style={{ padding: '0.9rem 1.25rem', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
                     {new Date(k.created_at).toLocaleDateString()}
                   </td>
-                  <td style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>
-                    {k.last_used_at ? new Date(k.last_used_at).toLocaleString() : 'Never'}
-                  </td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td style={{ padding: '0.9rem 1.25rem', textAlign: 'right' }}>
                     {k.status === 'active' && (
-                      <button
-                        onClick={() => handleRevoke(k.id, k.name)}
-                        className="btn btn-danger"
-                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
-                      >
+                      <Button variant="danger" icon={<Trash2 style={{ width: '14px', height: '14px' }} />} onClick={() => handleRevoke(k.id, k.name)}>
                         Revoke
-                      </button>
+                      </Button>
                     )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        )}
-      </div>
-
-      {/* Issue Key Modal */}
-      {showModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
-          <div style={{ backgroundColor: 'var(--bg-modal)', border: '1px solid var(--border)', borderRadius: '12px', width: '440px', padding: '1.75rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Issue New API Key</h3>
-              <button onClick={() => setShowModal(false)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
-                <X style={{ width: '18px', height: '18px' }} />
-              </button>
-            </div>
-
-            {error && (
-              <div style={{ padding: '0.65rem 0.85rem', background: 'rgba(244, 63, 94, 0.15)', border: '1px solid rgba(244, 63, 94, 0.3)', borderRadius: '6px', color: '#fb7185', fontSize: '0.8rem', marginBottom: '1rem' }}>
-                {error}
-              </div>
-            )}
-
-            <form onSubmit={handleCreate}>
-              <div className="form-group">
-                <label className="form-label">Key Name / Client Ident *</label>
-                <input
-                  className="form-input"
-                  placeholder="e.g. Production Mobile App"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Key Prefix</label>
-                <input
-                  className="form-input"
-                  value={prefix}
-                  onChange={(e) => setPrefix(e.target.value)}
-                  placeholder="sk-betta-live"
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Monthly Budget (USD, optional)</label>
-                <input
-                  className="form-input"
-                  type="number"
-                  min="0"
-                  step="any"
-                  placeholder="e.g. 100"
-                  value={monthlyBudget}
-                  onChange={(e) => setMonthlyBudget(e.target.value)}
-                />
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1.5rem' }}>
-                <button type="button" onClick={() => setShowModal(false)} className="btn btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" disabled={submitting} className="btn btn-primary">
-                  {submitting ? 'Generating...' : 'Generate API Key'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        </Card>
       )}
 
-      {/* Raw Key Display Modal (Displayed ONCE on creation) */}
-      {createdRawKey && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.85)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 110 }}>
-          <div style={{ backgroundColor: 'var(--bg-modal)', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: '12px', width: '500px', padding: '2rem', boxShadow: '0 0 40px rgba(16, 185, 129, 0.2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1rem', color: '#34d399' }}>
-              <ShieldAlert style={{ width: '24px', height: '24px' }} />
-              <h3 style={{ fontSize: '1.2rem', fontWeight: 600 }}>Save Your API Key Now!</h3>
+      {/* Create Key Modal */}
+      <Modal
+        isOpen={showModal}
+        onClose={() => setShowModal(false)}
+        title="Create New API Key"
+        maxWidth="500px"
+      >
+        <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {error && (
+            <div style={{ padding: '0.75rem', borderRadius: '8px', backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#ef4444', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <ShieldAlert style={{ width: '16px', height: '16px', flexShrink: 0 }} />
+              <span>{error}</span>
             </div>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
-              This is the only time this secret key will be shown in raw text. Copy and store it securely.
-            </p>
+          )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: 'rgba(0,0,0,0.5)', padding: '0.85rem 1rem', borderRadius: '8px', border: '1px solid var(--border)', marginBottom: '1.5rem' }}>
-              <code style={{ flex: 1, fontFamily: 'monospace', color: '#60a5fa', fontSize: '0.9rem', wordBreak: 'break-all' }}>
-                {createdRawKey}
-              </code>
-              <button
-                onClick={() => copyToClipboard(createdRawKey)}
-                className="btn btn-primary"
-                style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem' }}
-              >
-                {copied ? <Check style={{ width: '14px', height: '14px' }} /> : <Copy style={{ width: '14px', height: '14px' }} />}
-                {copied ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-
-            <button
-              onClick={() => setCreatedRawKey(null)}
-              className="btn btn-secondary"
-              style={{ width: '100%' }}
-            >
-              I Have Saved This Key
-            </button>
+          <div>
+            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+              Key Name / App Label
+            </label>
+            <input
+              type="text"
+              className="input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Marketing Assistant / Developer Key"
+              required
+            />
           </div>
-        </div>
-      )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+            <div>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                Key Prefix
+              </label>
+              <select className="input" value={prefix} onChange={(e) => setPrefix(e.target.value)}>
+                <option value="sk-betta-live">sk-betta-live</option>
+                <option value="sk-betta-dev">sk-betta-dev</option>
+                <option value="sk-betta-test">sk-betta-test</option>
+              </select>
+            </div>
+            <div>
+              <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                Monthly Budget ($ USD)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                className="input"
+                value={monthlyBudget}
+                onChange={(e) => setMonthlyBudget(e.target.value)}
+                placeholder="Optional e.g. 50.00"
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+            <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={submitting}>
+              Generate API Key
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

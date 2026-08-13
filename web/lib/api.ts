@@ -34,6 +34,7 @@ export interface Provider {
     | 'vertexai';
   base_url: string;
   status: 'active' | 'disabled' | 'unhealthy';
+  has_api_key?: boolean;
   metadata?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -64,7 +65,9 @@ export interface APIKey {
   application_id?: string;
   name: string;
   key_prefix: string;
+  key_hash?: string;
   masked_key: string;
+  monthly_budget_usd?: number;
   status: 'active' | 'revoked' | 'disabled';
   last_used_at?: string;
   expires_at?: string;

@@ -11,10 +11,18 @@ import {
     Lock,
     CheckCircle2,
     AlertTriangle,
-    X,
     Pencil,
     Zap,
 } from "lucide-react";
+import {
+    PageHeader,
+    Card,
+    Badge,
+    Button,
+    Modal,
+    EmptyState,
+    LoadingSpinner,
+} from "../../components/ui";
 
 export default function ProvidersPage() {
     const { t } = useI18n();
@@ -80,44 +88,13 @@ export default function ProvidersPage() {
     const handleTypeChange = (selectedType: string) => {
         setType(selectedType);
         updateModelsForType(selectedType);
-        if (selectedType === "openai") setBaseUrl("https://api.openai.com/v1");
-        else if (selectedType === "anthropic")
-            setBaseUrl("https://api.anthropic.com");
-        else if (selectedType === "gemini")
-            setBaseUrl("https://generativelanguage.googleapis.com");
-        else if (selectedType === "deepseek")
-            setBaseUrl("https://api.deepseek.com/v1");
-        else if (selectedType === "kimi")
-            setBaseUrl("https://api.moonshot.cn/v1");
-        else if (selectedType === "zhipu")
-            setBaseUrl("https://open.bigmodel.cn/api/paas/v4/");
-        else if (selectedType === "qwen")
-            setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1");
-        else if (selectedType === "azure")
-            setBaseUrl("https://{resource}.openai.azure.com/");
-        else if (selectedType === "bedrock") setBaseUrl("us-east-1");
-        else if (selectedType === "qianfan")
-            setBaseUrl("https://aip.baidubce.com");
-        else if (selectedType === "bailian")
-            setBaseUrl("https://dashscope.aliyuncs.com/compatible-mode/v1");
-        else if (selectedType === "volcengine")
-            setBaseUrl("https://ark.cn-beijing.volces.com/api/v3");
-        else if (selectedType === "mistral")
-            setBaseUrl("https://api.mistral.ai/v1");
-        else if (selectedType === "cohere")
-            setBaseUrl("https://api.cohere.com/compatibility/v1");
-        else if (selectedType === "ollama")
-            setBaseUrl("http://localhost:11434/v1");
-        else if (selectedType === "yi")
-            setBaseUrl("https://api.01.ai/v1");
-        else if (selectedType === "baichuan")
-            setBaseUrl("https://api.baichuan-ai.com/v1");
-        else if (selectedType === "hunyuan")
-            setBaseUrl("https://api.hunyuan.cloud.tencent.com/v1");
-        else if (selectedType === "vertexai") setBaseUrl("us-central1");
+        const tmpl = templates.find((t) => t.type === selectedType);
+        if (tmpl) {
+            setBaseUrl(tmpl.default_base_url);
+        }
     };
 
-    const handleOpenAdd = () => {
+    const handleOpenCreateModal = () => {
         setEditingProvider(null);
         setName("");
         setType("openai");
@@ -130,7 +107,7 @@ export default function ProvidersPage() {
         setShowModal(true);
     };
 
-    const handleOpenEdit = (p: Provider) => {
+    const handleOpenEditModal = (p: Provider) => {
         setEditingProvider(p);
         setName(p.name);
         setType(p.type);
@@ -142,600 +119,351 @@ export default function ProvidersPage() {
         setShowModal(true);
     };
 
-    const handleSave = async (e: React.FormEvent) => {
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError("");
-        if (!name || !baseUrl || (!editingProvider && !apiKey)) {
-            setError("Please fill in all required fields");
+
+        if (!name.trim()) {
+            setError(t("providers.error.nameRequired"));
             return;
         }
-        let metadata: Record<string, unknown> | undefined;
-        if (metadataText.trim() !== "") {
+
+        if (!editingProvider && !apiKey.trim()) {
+            setError(t("providers.error.keyRequired"));
+            return;
+        }
+
+        let parsedMetadata: Record<string, any> | undefined = undefined;
+        if (metadataText.trim()) {
             try {
-                const parsed = JSON.parse(metadataText);
-                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-                    throw new Error("metadata must be a JSON object");
-                }
-                metadata = parsed;
-            } catch (parseErr: any) {
-                setError(`Invalid metadata JSON: ${parseErr.message || parseErr}`);
+                parsedMetadata = JSON.parse(metadataText);
+            } catch (err) {
+                setError("JSON error in metadata formatting");
                 return;
             }
         }
 
         setSubmitting(true);
         try {
+            let savedProviderID = "";
             if (editingProvider) {
-                await api.updateProvider(editingProvider.id, {
+                const payload: any = {
                     name,
                     base_url: baseUrl,
                     status,
-                    api_key: apiKey || undefined,
-                    metadata,
-                });
+                    metadata: parsedMetadata,
+                };
+                if (apiKey.trim()) {
+                    payload.api_key = apiKey;
+                }
+                const updated = await api.updateProvider(editingProvider.id, payload);
+                savedProviderID = updated.id;
             } else {
-                await api.createProvider({
+                const created = await api.createProvider({
                     name,
                     type,
                     base_url: baseUrl,
                     api_key: apiKey,
-                    selected_models: selectedModels,
-                    metadata,
+                    metadata: parsedMetadata,
                 });
+                savedProviderID = created.id;
             }
+
+            // Auto-register selected models and 1:1 default routing rules
+            if (selectedModels.length > 0 && savedProviderID) {
+                for (const modelID of selectedModels) {
+                    try {
+                        const registeredModel = await api.createModel({
+                            provider_id: savedProviderID,
+                            provider_model_id: modelID,
+                            display_name: modelID,
+                            context_window: 128000,
+                        });
+
+                        await api.createRoutingRule({
+                            match_model: modelID,
+                            strategy: "explicit",
+                            targets: [
+                                {
+                                    provider_id: savedProviderID,
+                                    model_id: registeredModel.id,
+                                    priority: 1,
+                                    weight: 100,
+                                },
+                            ],
+                        });
+                    } catch (mErr) {
+                        console.warn("Auto-register model/route warning:", mErr);
+                    }
+                }
+            }
+
             setShowModal(false);
-            setEditingProvider(null);
-            setName("");
-            setApiKey("");
-            setMetadataText("");
             fetchProviders();
         } catch (err: any) {
-            setError(err.message || "Failed to save provider");
+            setError(err.message || t("providers.error.saveFailed"));
         } finally {
             setSubmitting(false);
         }
     };
 
-    const handleDelete = async (id: string, name: string) => {
-        if (!confirm(`Are you sure you want to remove provider "${name}"?`))
-            return;
+    const handleDelete = async (id: string, providerName: string) => {
+        if (!confirm(`Are you sure you want to delete provider "${providerName}"?`)) return;
         try {
             await api.deleteProvider(id);
             fetchProviders();
         } catch (err: any) {
-            alert(err.message);
+            alert(err.message || t("providers.error.deleteFailed"));
         }
     };
 
-    const filteredProviders =
-        filter === "all"
-            ? providers
-            : providers.filter((p) => p.type === filter);
+    const filteredProviders = providers.filter((p) => {
+        if (filter === "all") return true;
+        return p.status === filter;
+    });
+
+    const activeCount = providers.filter((p) => p.status === "active").length;
 
     return (
         <div>
-            {/* Header */}
-            <div
-                style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: "2rem",
-                }}
-            >
-                <div>
-                    <h1
-                        style={{
-                            fontSize: "1.75rem",
-                            fontWeight: 700,
-                            letterSpacing: "-0.02em",
-                        }}
-                    >
-                        {t("providers.title")}
-                    </h1>
-                    <p
-                        style={{
-                            color: "var(--text-muted)",
-                            fontSize: "0.875rem",
-                            marginTop: "0.25rem",
-                        }}
-                    >
-                        {t("providers.subtitle")}
-                    </p>
-                </div>
-                <button
-                    onClick={() => setShowModal(true)}
-                    className="btn btn-primary"
-                >
-                    <Plus style={{ width: "16px", height: "16px" }} />
-                    {t("providers.add")}
-                </button>
+            <PageHeader
+                title={t("providers.title")}
+                subtitle={t("providers.subtitle")}
+                badge={`${providers.length} Total`}
+                action={
+                    <Button variant="primary" icon={<Plus style={{ width: '16px', height: '16px' }} />} onClick={handleOpenCreateModal}>
+                        {t("providers.add")}
+                    </Button>
+                }
+            />
+
+            {/* Metrics Header */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.75rem' }}>
+                <Card>
+                    <p style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)' }}>Active Providers</p>
+                    <h3 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.2rem', color: '#10b981' }}>{activeCount}</h3>
+                </Card>
+                <Card>
+                    <p style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-dim)' }}>Supported Vendors</p>
+                    <h3 style={{ fontSize: '1.75rem', fontWeight: 700, marginTop: '0.2rem', color: '#3b82f6' }}>{templates.length} Preset</h3>
+                </Card>
             </div>
 
             {/* Filter Tabs */}
-            <div
-                style={{
-                    display: "flex",
-                    gap: "0.5rem",
-                    marginBottom: "1.5rem",
-                }}
-            >
-                {[
-                    "all",
-                    "openai",
-                    "anthropic",
-                    "gemini",
-                    "openai-compatible",
-                ].map((t) => (
+            <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1.25rem' }}>
+                {['all', 'active', 'disabled'].map((f) => (
                     <button
-                        key={t}
-                        onClick={() => setFilter(t)}
-                        className="btn btn-secondary"
+                        key={f}
+                        onClick={() => setFilter(f)}
                         style={{
-                            fontSize: "0.8rem",
-                            padding: "0.4rem 0.85rem",
-                            textTransform: "capitalize",
-                            borderColor:
-                                filter === t
-                                    ? "var(--border-focus)"
-                                    : "var(--border)",
-                            background:
-                                filter === t
-                                    ? "rgba(59, 130, 246, 0.15)"
-                                    : "rgba(255, 255, 255, 0.04)",
-                            color:
-                                filter === t ? "#60a5fa" : "var(--text-muted)",
+                            padding: '0.4rem 0.9rem',
+                            borderRadius: '8px',
+                            fontSize: '0.85rem',
+                            fontWeight: 500,
+                            border: '1px solid var(--border)',
+                            backgroundColor: filter === f ? 'var(--btn-primary-bg, #3b82f6)' : 'var(--card-bg)',
+                            color: filter === f ? '#fff' : 'var(--text-muted)',
+                            cursor: 'pointer',
                         }}
                     >
-                        {t}
+                        {f === 'all' ? 'All Providers' : f === 'active' ? 'Active Only' : 'Disabled'}
                     </button>
                 ))}
             </div>
 
-            {/* Provider Card Grid */}
+            {/* Content Table / Empty State */}
             {loading ? (
-                <p
-                    style={{
-                        color: "var(--text-dim)",
-                        textAlign: "center",
-                        padding: "3rem 0",
-                    }}
-                >
-                    Loading providers...
-                </p>
+                <LoadingSpinner label="Loading providers..." />
             ) : filteredProviders.length === 0 ? (
-                <div
-                    className="glass"
-                    style={{
-                        padding: "3rem",
-                        textAlign: "center",
-                        color: "var(--text-muted)",
-                    }}
-                >
-                    <Server
-                        style={{
-                            width: "36px",
-                            height: "36px",
-                            margin: "0 auto 1rem auto",
-                            color: "var(--text-dim)",
-                        }}
-                    />
-                    <p style={{ fontSize: "0.95rem", fontWeight: 500 }}>
-                        No providers found in this category.
-                    </p>
-                    <p
-                        style={{
-                            fontSize: "0.8rem",
-                            color: "var(--text-dim)",
-                            marginTop: "0.25rem",
-                        }}
-                    >
-                        Click "Add Provider" above to register an upstream API
-                        endpoint.
-                    </p>
-                </div>
+                <EmptyState
+                    icon={<Server style={{ width: '32px', height: '32px' }} />}
+                    title={t("providers.empty.title")}
+                    description={t("providers.empty.desc")}
+                    actionText={t("providers.add")}
+                    onAction={handleOpenCreateModal}
+                />
             ) : (
-                <div
-                    style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(3, 1fr)",
-                        gap: "1.25rem",
-                    }}
-                >
-                    {filteredProviders.map((p) => (
-                        <div
-                            key={p.id}
-                            className="glass-card"
-                            style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                justifyContent: "space-between",
-                            }}
-                        >
-                            <div>
-                                <div
-                                    style={{
-                                        display: "flex",
-                                        justifyContent: "space-between",
-                                        alignItems: "flex-start",
-                                        marginBottom: "0.75rem",
-                                    }}
-                                >
-                                    <span className={`badge badge-${p.type}`}>
-                                        {p.type}
-                                    </span>
-                                    <span className={`badge badge-${p.status}`}>
-                                        {p.status}
-                                    </span>
-                                </div>
-                                <h3
-                                    style={{
-                                        fontSize: "1.1rem",
-                                        fontWeight: 600,
-                                        marginBottom: "0.35rem",
-                                    }}
-                                >
-                                    {p.name}
-                                </h3>
-                                <p
-                                    style={{
-                                        fontSize: "0.75rem",
-                                        color: "var(--text-dim)",
-                                        fontFamily: "monospace",
-                                        wordBreak: "break-all",
-                                        marginBottom: "1rem",
-                                    }}
-                                >
-                                    {p.base_url}
-                                </p>
-                            </div>
-
-                            <div
-                                style={{
-                                    paddingTop: "0.75rem",
-                                    borderTop: "1px solid var(--border)",
-                                    display: "flex",
-                                    justifyContent: "space-between",
-                                    alignItems: "center",
-                                }}
-                            >
-                                <div
-                                    style={{
-                                        display: "flex",
-                                        alignItems: "center",
-                                        gap: "0.35rem",
-                                        fontSize: "0.75rem",
-                                        color: "#34d399",
-                                    }}
-                                >
-                                    <Lock
-                                        style={{
-                                            width: "12px",
-                                            height: "12px",
-                                        }}
-                                    />
-                                    <span>AES-256 Encrypted</span>
-                                </div>
-                                <div style={{ display: "flex", gap: "0.4rem" }}>
-                                    <button
-                                        onClick={() => handleOpenEdit(p)}
-                                        className="btn btn-secondary"
-                                        style={{
-                                            padding: "0.3rem 0.6rem",
-                                            fontSize: "0.75rem",
-                                            display: "flex",
-                                            alignItems: "center",
-                                            gap: "0.3rem",
-                                        }}
-                                        title="Edit Provider"
-                                    >
-                                        <Pencil style={{ width: "13px", height: "13px" }} />
-                                        <span>Edit</span>
-                                    </button>
-                                    <button
-                                        onClick={() => handleDelete(p.id, p.name)}
-                                        className="btn btn-danger"
-                                        style={{
-                                            padding: "0.3rem 0.6rem",
-                                            fontSize: "0.75rem",
-                                        }}
-                                        title="Remove Provider"
-                                    >
-                                        <Trash2
-                                            style={{
-                                                width: "13px",
-                                                height: "13px",
-                                            }}
-                                        />
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    ))}
-                </div>
+                <Card style={{ padding: 0, overflow: 'hidden' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
+                        <thead>
+                            <tr style={{ borderBottom: '1px solid var(--border)', backgroundColor: 'rgba(255, 255, 255, 0.02)' }}>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.name")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.type")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.baseUrl")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.keyStatus")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600 }}>{t("providers.col.status")}</th>
+                                <th style={{ padding: '0.85rem 1.25rem', color: 'var(--text-muted)', fontWeight: 600, textAlign: 'right' }}>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {filteredProviders.map((p) => (
+                                <tr key={p.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                                    <td style={{ padding: '0.9rem 1.25rem', fontWeight: 600, color: 'var(--text-main)' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                            <Server style={{ width: '16px', height: '16px', color: '#3b82f6' }} />
+                                            <span>{p.name}</span>
+                                        </div>
+                                    </td>
+                                    <td style={{ padding: '0.9rem 1.25rem' }}>
+                                        <span className="badge badge-neutral" style={{ textTransform: 'uppercase', fontSize: '0.7rem' }}>
+                                            {p.type}
+                                        </span>
+                                    </td>
+                                    <td style={{ padding: '0.9rem 1.25rem', fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                                        {p.base_url}
+                                    </td>
+                                    <td style={{ padding: '0.9rem 1.25rem' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', color: p.has_api_key ? '#10b981' : '#f59e0b', fontSize: '0.8rem' }}>
+                                            {p.has_api_key ? <Lock style={{ width: '13px', height: '13px' }} /> : <Key style={{ width: '13px', height: '13px' }} />}
+                                            <span>{p.has_api_key ? 'Encrypted API Key' : 'No Key Configured'}</span>
+                                        </div>
+                                    </td>
+                                    <td style={{ padding: '0.9rem 1.25rem' }}>
+                                        <Badge variant={p.status === 'active' ? 'active' : 'disabled'}>
+                                            {p.status}
+                                        </Badge>
+                                    </td>
+                                    <td style={{ padding: '0.9rem 1.25rem', textAlign: 'right' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.4rem' }}>
+                                            <Button variant="ghost" icon={<Pencil style={{ width: '14px', height: '14px' }} />} onClick={() => handleOpenEditModal(p)}>
+                                                Edit
+                                            </Button>
+                                            <Button variant="danger" icon={<Trash2 style={{ width: '14px', height: '14px' }} />} onClick={() => handleDelete(p.id, p.name)}>
+                                                Delete
+                                            </Button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </Card>
             )}
 
-            {/* Add/Edit Provider Modal */}
-            {showModal && (
-                <div
-                    style={{
-                        position: "fixed",
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        backgroundColor: "rgba(0, 0, 0, 0.75)",
-                        backdropFilter: "blur(4px)",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        zIndex: 100,
-                    }}
-                >
-                    <div
-                        style={{
-                            backgroundColor: "var(--bg-modal)",
-                            border: "1px solid var(--border)",
-                            borderRadius: "12px",
-                            width: "460px",
-                            padding: "1.75rem",
-                            boxShadow: "0 20px 25px -5px rgba(0, 0, 0, 0.5)",
-                        }}
-                    >
-                        <div
-                            style={{
-                                display: "flex",
-                                justifyContent: "space-between",
-                                alignItems: "center",
-                                marginBottom: "1.25rem",
-                            }}
-                        >
-                            <h3 style={{ fontSize: "1.1rem", fontWeight: 600 }}>
-                                {editingProvider ? "Edit Provider" : "Add Upstream Provider"}
-                            </h3>
-                            <button
-                                onClick={() => setShowModal(false)}
-                                style={{
-                                    background: "none",
-                                    border: "none",
-                                    color: "var(--text-muted)",
-                                    cursor: "pointer",
-                                }}
-                            >
-                                <X style={{ width: "18px", height: "18px" }} />
-                            </button>
+            {/* Create/Edit Provider Modal */}
+            <Modal
+                isOpen={showModal}
+                onClose={() => setShowModal(false)}
+                title={editingProvider ? "Edit Provider" : t("providers.add")}
+                maxWidth="600px"
+            >
+                <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                    {error && (
+                        <div style={{ padding: '0.75rem', borderRadius: '8px', backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#ef4444', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <AlertTriangle style={{ width: '16px', height: '16px', flexShrink: 0 }} />
+                            <span>{error}</span>
                         </div>
+                    )}
 
-                        {error && (
-                            <div
-                                style={{
-                                    padding: "0.65rem 0.85rem",
-                                    background: "rgba(244, 63, 94, 0.15)",
-                                    border: "1px solid rgba(244, 63, 94, 0.3)",
-                                    borderRadius: "6px",
-                                    color: "#fb7185",
-                                    fontSize: "0.8rem",
-                                    marginBottom: "1rem",
-                                }}
-                            >
-                                {error}
-                            </div>
-                        )}
-
-                        <form onSubmit={handleSave}>
-                            {!editingProvider && templates.length > 0 && (
-                                <div className="form-group">
-                                    <label className="form-label">
-                                        {t("providers.add")} — {t("common.optional")}
-                                    </label>
-                                    <select
-                                        className="form-select"
-                                        defaultValue=""
-                                        onChange={(e) => {
-                                            const tmpl = templates.find((x) => x.type === e.target.value);
-                                            handleTemplateSelect(tmpl || null);
+                    {!editingProvider && templates.length > 0 && (
+                        <div>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.4rem' }}>
+                                Provider Preset Template
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: '0.4rem', maxHeight: '120px', overflowY: 'auto', padding: '0.3rem', border: '1px solid var(--border)', borderRadius: '8px' }}>
+                                {templates.map((tmpl) => (
+                                    <button
+                                        type="button"
+                                        key={tmpl.type}
+                                        onClick={() => handleTemplateSelect(tmpl)}
+                                        style={{
+                                            padding: '0.4rem 0.6rem',
+                                            borderRadius: '6px',
+                                            border: '1px solid',
+                                            borderColor: type === tmpl.type ? '#3b82f6' : 'var(--border)',
+                                            backgroundColor: type === tmpl.type ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
+                                            color: type === tmpl.type ? '#3b82f6' : 'var(--text-main)',
+                                            fontSize: '0.75rem',
+                                            fontWeight: 500,
+                                            textAlign: 'center',
+                                            cursor: 'pointer',
                                         }}
                                     >
-                                        <option value="">— Select template —</option>
-                                        {templates.map((tmpl) => (
-                                            <option key={tmpl.type} value={tmpl.type}>
-                                                {tmpl.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                            )}
-                            <div className="form-group">
-                                <label className="form-label">
-                                    {t("common.name")} *
-                                </label>
-                                <input
-                                    className="form-input"
-                                    placeholder="e.g. OpenAI Official US-East"
-                                    value={name}
-                                    onChange={(e) => setName(e.target.value)}
-                                    required
-                                />
+                                        {tmpl.name}
+                                    </button>
+                                ))}
                             </div>
+                        </div>
+                    )}
 
-                            {!editingProvider && (
-                                <div className="form-group">
-                                    <label className="form-label">
-                                        {t("providers.type")} *
-                                    </label>
-                                    <select
-                                        className="form-select"
-                                        value={type}
-                                        onChange={(e) =>
-                                            handleTypeChange(e.target.value)
-                                        }
-                                    >
-                                        <option value="openai">
-                                            OpenAI Official
-                                        </option>
-                                        <option value="anthropic">
-                                            Anthropic Claude
-                                        </option>
-                                        <option value="gemini">
-                                            Google Gemini
-                                        </option>
-                                        <option value="openai-compatible">
-                                            OpenAI Compatible (vLLM, Ollama)
-                                        </option>
-                                        <option value="deepseek">
-                                            DeepSeek (v4 flash/ V4 pro)
-                                        </option>
-                                        <option value="kimi">
-                                            Kimi / Moonshot (月之暗面)
-                                        </option>
-                                        <option value="zhipu">智谱 GLM-4</option>
-                                        <option value="qwen">通义千问 Qwen</option>
-                                        <option value="azure">Azure OpenAI</option>
-                                        <option value="bedrock">AWS Bedrock</option>
-                                        <option value="qianfan">
-                                            百度文心千帆
-                                        </option>
-                                        <option value="bailian">
-                                            阿里百炼 DashScope
-                                        </option>
-                                        <option value="volcengine">
-                                            火山引擎豆包
-                                        </option>
-                                        <option value="mistral">
-                                            Mistral AI
-                                        </option>
-                                        <option value="cohere">
-                                            Cohere
-                                        </option>
-                                        <option value="ollama">
-                                            Ollama (Local)
-                                        </option>
-                                        <option value="yi">零一万物 Yi</option>
-                                        <option value="baichuan">百川 Baichuan</option>
-                                        <option value="hunyuan">腾讯混元 Hunyuan</option>
-                                        <option value="vertexai">Google Vertex AI</option>
-                                    </select>
-                                </div>
-                            )}
-
-                            {editingProvider && (
-                                <div className="form-group">
-                                    <label className="form-label">
-                                        Status *
-                                    </label>
-                                    <select
-                                        className="form-select"
-                                        value={status}
-                                        onChange={(e) => setStatus(e.target.value)}
-                                    >
-                                        <option value="active">Active</option>
-                                        <option value="disabled">Disabled</option>
-                                    </select>
-                                </div>
-                            )}
-
-                            <div className="form-group">
-                                <label className="form-label">{t("providers.baseUrl")} *</label>
-                                <input
-                                    className="form-input"
-                                    placeholder="https://api.openai.com/v1"
-                                    value={baseUrl}
-                                    onChange={(e) => setBaseUrl(e.target.value)}
-                                    required
-                                />
-                            </div>
-
-                            <div className="form-group">
-                                <label className="form-label">
-                                    {t("providers.apiKey")} {editingProvider ? "(Leave blank to keep existing key)" : "*"}
-                                </label>
-                                <input
-                                    type="password"
-                                    className="form-input"
-                                    placeholder={editingProvider ? "••••••••••••••••" : "sk-..."}
-                                    value={apiKey}
-                                    onChange={(e) => setApiKey(e.target.value)}
-                                    required={!editingProvider}
-                                />
-                            </div>
-
-                            <div className="form-group">
-                                <label className="form-label">
-                                    Metadata JSON ({t("common.optional")})
-                                </label>
-                                <textarea
-                                    className="form-input"
-                                    rows={3}
-                                    placeholder={'{"region":"us-east-1","api_version":"2025-05-01-preview"}'}
-                                    value={metadataText}
-                                    onChange={(e) => setMetadataText(e.target.value)}
-                                />
-                                <small className="form-hint">
-                                    region (Bedrock/VertexAI), api_version (Azure), project (VertexAI)
-                                </small>
-                            </div>
-
-                            {!editingProvider && (
-                                <div className="form-group" style={{ marginTop: "1rem", padding: "0.75rem", background: "rgba(59, 130, 246, 0.08)", borderRadius: "8px", border: "1px solid rgba(59, 130, 246, 0.2)" }}>
-                                    <label className="form-label" style={{ color: "#60a5fa", fontWeight: 600, display: "flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.5rem" }}>
-                                        <Zap style={{ width: "14px", height: "14px" }} />
-                                        <span>一键自动配置模型目录与 1:1 默认路由</span>
-                                    </label>
-                                    <p style={{ fontSize: "0.75rem", color: "var(--text-dim)", marginBottom: "0.6rem" }}>
-                                        保存后系统将自动为您注册勾选的在线模型，并自动建立 1:1 路由规则，无需手动分步配置：
-                                    </p>
-                                    <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-                                        {templates.find((t) => t.type === type)?.models?.map((m) => (
-                                            <label key={m.model_id} style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.8rem", cursor: "pointer", color: "var(--text-main)" }}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={selectedModels.includes(m.model_id)}
-                                                    onChange={(e) => {
-                                                        if (e.target.checked) {
-                                                            setSelectedModels([...selectedModels, m.model_id]);
-                                                        } else {
-                                                            setSelectedModels(selectedModels.filter((id) => id !== m.model_id));
-                                                        }
-                                                    }}
-                                                    style={{ accentColor: "#3b82f6" }}
-                                                />
-                                                <span style={{ fontWeight: 600 }}>{m.model_id}</span>
-                                                <span style={{ color: "var(--text-dim)", fontSize: "0.75rem" }}>({m.display_name})</span>
-                                            </label>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            <div
-                                style={{
-                                    display: "flex",
-                                    justifyContent: "flex-end",
-                                    gap: "0.75rem",
-                                    marginTop: "1.5rem",
-                                }}
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                        <div>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                                {t("providers.form.name")}
+                            </label>
+                            <input
+                                type="text"
+                                className="input"
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder="e.g. Primary DeepSeek API"
+                                required
+                            />
+                        </div>
+                        <div>
+                            <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                                {t("providers.form.type")}
+                            </label>
+                            <select
+                                className="input"
+                                value={type}
+                                onChange={(e) => handleTypeChange(e.target.value)}
+                                disabled={!!editingProvider}
                             >
-                                <button
-                                    type="button"
-                                    onClick={() => setShowModal(false)}
-                                    className="btn btn-secondary"
-                                >
-                                    {t("common.cancel")}
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={submitting}
-                                    className="btn btn-primary"
-                                >
-                                    {submitting
-                                        ? "Saving..."
-                                        : t("common.save")}
-                                </button>
-                            </div>
-                        </form>
+                                <option value="openai">OpenAI</option>
+                                <option value="deepseek">DeepSeek</option>
+                                <option value="anthropic">Anthropic Claude</option>
+                                <option value="gemini">Google Gemini</option>
+                                <option value="kimi">Moonshot / Kimi</option>
+                                <option value="zhipu">Zhipu GLM</option>
+                                <option value="qwen">Aliyun DashScope Qwen</option>
+                                <option value="azure">Azure OpenAI</option>
+                                <option value="bedrock">AWS Bedrock</option>
+                                <option value="qianfan">Baidu Qianfan</option>
+                            </select>
+                        </div>
                     </div>
-                </div>
-            )}
+
+                    <div>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                            {t("providers.form.baseUrl")}
+                        </label>
+                        <input
+                            type="text"
+                            className="input"
+                            value={baseUrl}
+                            onChange={(e) => setBaseUrl(e.target.value)}
+                            placeholder="https://api.openai.com/v1"
+                            required
+                        />
+                    </div>
+
+                    <div>
+                        <label style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-muted)', display: 'block', marginBottom: '0.3rem' }}>
+                            {t("providers.form.apiKey")}
+                            <span style={{ fontSize: '0.75rem', fontWeight: 400, color: 'var(--text-dim)', marginLeft: '0.4rem' }}>
+                                (Supports multi-key pool: sk-1, sk-2)
+                            </span>
+                        </label>
+                        <input
+                            type="password"
+                            className="input"
+                            value={apiKey}
+                            onChange={(e) => setApiKey(e.target.value)}
+                            placeholder={editingProvider ? "Leave blank to keep existing encrypted key" : "sk-..."}
+                        />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
+                        <Button type="button" variant="ghost" onClick={() => setShowModal(false)}>
+                            Cancel
+                        </Button>
+                        <Button type="submit" variant="primary" loading={submitting}>
+                            {editingProvider ? "Save Changes" : t("providers.add")}
+                        </Button>
+                    </div>
+                </form>
+            </Modal>
         </div>
     );
 }
