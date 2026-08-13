@@ -56,7 +56,9 @@ func AdminAuthMiddleware(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if cfg.DevBypass {
-				next.ServeHTTP(w, r)
+				ctx := WithAdminContext(r.Context(), "dev-admin", "admin")
+				ctx = WithAdminOrgAccess(ctx, nil, true)
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 
