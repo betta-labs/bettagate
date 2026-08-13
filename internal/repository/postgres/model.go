@@ -108,7 +108,8 @@ func (r *ModelRepository) GetByID(ctx context.Context, id string) (*domainModel.
 		SELECT id, organization_id, provider_id, provider_model_id, display_name,
 		       context_window, capabilities, input_price, output_price, currency, status, metadata, created_at, updated_at
 		FROM models
-		WHERE id = $1::uuid
+		WHERE (id::text = $1 OR provider_model_id = $1)
+		LIMIT 1
 	`
 
 	var m domainModel.Model

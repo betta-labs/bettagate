@@ -37,7 +37,12 @@ func (r *UsageRepository) Insert(ctx context.Context, evt *domainUsage.UsageEven
 			input_tokens, output_tokens, total_tokens, usage_available, estimated_cost, currency, latency_ms,
 			status, error_code, metadata, created_at
 		) VALUES (
-			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3::uuid, $4, $5, $6, $7, $8,
+			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3::uuid,
+			CASE WHEN $4 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $4::uuid ELSE NULL END,
+			CASE WHEN $5 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $5::uuid ELSE NULL END,
+			CASE WHEN $6 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $6::uuid ELSE NULL END,
+			CASE WHEN $7 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $7::uuid ELSE NULL END,
+			CASE WHEN $8 ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $8::uuid ELSE NULL END,
 			$9, $10, $11, $12, $13, $14, $15,
 			$16, $17, $18, COALESCE(NULLIF($19, '0001-01-01T00:00:00Z'::timestamptz), now())
 		) RETURNING id, created_at
