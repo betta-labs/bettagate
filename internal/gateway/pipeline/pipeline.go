@@ -442,6 +442,7 @@ func (p *DataPipeline) ExecuteChat(
 		// Check circuit breaker
 		if !p.breakers.Get(target.ProviderID).IsAvailable() {
 			observability.AddSpanEvent(ctx, "circuit_breaker_open", map[string]string{"provider": target.ProviderID})
+			lastErr = normalize.ErrNoHealthyUpstream.WithCause(fmt.Errorf("circuit breaker for provider %q is OPEN (cooling down)", target.ProviderID))
 			continue
 		}
 
