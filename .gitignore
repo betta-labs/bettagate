@@ -49,3 +49,6 @@ Thumbs.db
 logs/
 tmp/
 scratch/
+
+# Unverified Helm Charts & Deployment Assets
+deploy/helm/bettagate/

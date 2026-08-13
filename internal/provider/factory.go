@@ -77,11 +77,32 @@ func NewDefaultFactory(httpClient *http.Client) *DefaultFactory {
 	return &DefaultFactory{httpClient: httpClient}
 }
 
+type typedProvider struct {
+	Provider
+	pType ProviderType
+}
+
+func (p *typedProvider) Type() ProviderType {
+	return p.pType
+}
+
 // CreateProvider instantiates the correct Provider implementation for the given ProviderType.
+// When an unregistered custom ProviderType is requested (e.g. "groq", "together", "siliconflow"),
+// it automatically falls back to ProviderTypeCompatible (OpenAI wire format).
 func (f *DefaultFactory) CreateProvider(pType ProviderType, cfg Config) (Provider, error) {
 	fn, ok := constructorRegistry[pType]
 	if !ok {
-		return nil, fmt.Errorf("provider: unsupported provider type: %q (not registered)", pType)
+		// Decoupled fallback: any unregistered OpenAI-compatible custom vendor type
+		// falls back to the registered compatible/openai constructor.
+		fn, ok = constructorRegistry[ProviderTypeCompatible]
+		if !ok {
+			return nil, fmt.Errorf("provider: unsupported provider type: %q (fallback compatible provider not registered)", pType)
+		}
+		p, err := fn(cfg, f.httpClient)
+		if err != nil {
+			return nil, err
+		}
+		return &typedProvider{Provider: p, pType: pType}, nil
 	}
 	return fn(cfg, f.httpClient)
 }

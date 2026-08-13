@@ -100,6 +100,7 @@ func New(cfg *config.Config) (*App, error) {
 	var promptRepo *repoPostgres.PromptRepository
 	var projectRepo *repoPostgres.ProjectRepository
 	var modelpriceRepo *repoPostgres.ModelPriceRepository
+	var requestAuditRepo *repoPostgres.RequestAuditRepository
 
 	webhookDispatcher := webhook.NewAsyncDispatcher()
 
@@ -119,6 +120,7 @@ func New(cfg *config.Config) (*App, error) {
 		promptRepo = repoPostgres.NewPromptRepository(dbPool)
 		projectRepo = repoPostgres.NewProjectRepository(dbPool)
 		modelpriceRepo = repoPostgres.NewModelPriceRepository(dbPool)
+		requestAuditRepo = repoPostgres.NewRequestAuditRepository(dbPool)
 
 		eps, _ := webhookRepo.ListAll(context.Background())
 		for _, ep := range eps {
@@ -207,6 +209,11 @@ func New(cfg *config.Config) (*App, error) {
 				resolver.RegisterResolvedRoute(route)
 			}
 			log.Info("routing rules loaded from database", logger.Int("count", len(resolvedMap)))
+		}
+
+		// Real-time routing rule watcher via PG LISTEN/NOTIFY (~10ms reload)
+		if err := routing.StartRoutingWatcher(context.Background(), dbPool, routingRepo, resolver); err != nil {
+			log.Warn("could not start real-time routing watcher", logger.Err(err))
 		}
 	}
 
@@ -374,8 +381,9 @@ func New(cfg *config.Config) (*App, error) {
 		})
 	}
 
-	// --- Start Async Usage Event Consumer Worker ---
+	// --- Start Async Usage Event & Request Audit Consumer Worker ---
 	go func() {
+		auditPayload := os.Getenv("BG_AUDIT_PAYLOAD") == "true"
 		for ev := range usageChan {
 			if ev == nil {
 				continue
@@ -383,6 +391,52 @@ func New(cfg *config.Config) (*App, error) {
 			if usageRepo != nil {
 				if err := usageRepo.Insert(context.Background(), ev); err != nil {
 					log.Warn("async record usage event failed", logger.Err(err))
+				}
+			}
+			if auditPayload && requestAuditRepo != nil {
+				promptText, _ := ev.Metadata["anonymized_prompt"].(string)
+				respText, _ := ev.Metadata["anonymized_response"].(string)
+				if promptText != "" || respText != "" || ev.Status != "success" {
+					appID := ""
+					if ev.AppID != nil {
+						appID = *ev.AppID
+					}
+					keyID := ""
+					if ev.APIKeyID != nil {
+						keyID = *ev.APIKeyID
+					}
+					modelID := ""
+					if ev.ModelID != nil {
+						modelID = *ev.ModelID
+					}
+					provID := ""
+					if ev.ProviderID != nil {
+						provID = *ev.ProviderID
+					}
+					latency := int64(0)
+					if ev.LatencyMs != nil {
+						latency = *ev.LatencyMs
+					}
+					statusCode := 200
+					if ev.Status != "success" {
+						statusCode = 500
+					}
+
+					_ = requestAuditRepo.Insert(context.Background(), &domainAudit.RequestAuditLog{
+						RequestID:          ev.RequestID,
+						OrgID:              ev.OrgID,
+						AppID:              appID,
+						APIKeyID:           keyID,
+						Model:              modelID,
+						UpstreamModel:      modelID,
+						ProviderID:         provID,
+						StatusCode:         statusCode,
+						PromptTokens:       ev.InputTokens,
+						CompletionTokens:   ev.OutputTokens,
+						LatencyMS:          latency,
+						AnonymizedPrompt:   promptText,
+						AnonymizedResponse: respText,
+					})
 				}
 			}
 		}
@@ -662,7 +716,7 @@ func New(cfg *config.Config) (*App, error) {
 			guardrailH := serverHandler.NewGuardrailHandler(guardrailRepo, dataPipeline.GuardEngine())
 			webhookH := serverHandler.NewWebhookHandler(webhookRepo, webhookDispatcher)
 			budgetH := serverHandler.NewBudgetHandler(budgetRepo, invalidateBudgetCache)
-			auditH := serverHandler.NewAuditHandler(auditRepo)
+			auditH := serverHandler.NewAuditHandler(auditRepo, requestAuditRepo)
 			promptH := serverHandler.NewPromptHandler(promptRepo)
 			projectH := serverHandler.NewProjectHandler(projectRepo)
 			modelpriceH := serverHandler.NewModelPriceHandler(modelpriceRepo)
@@ -750,6 +804,7 @@ func New(cfg *config.Config) (*App, error) {
 
 				r.Get("/audit/events", auditH.List)
 				r.Get("/audit/export", auditH.Export)
+				r.Get("/audit/requests", auditH.ListRequests)
 
 				r.Get("/prompts", promptH.List)
 				r.Post("/prompts", promptH.Create)
@@ -769,6 +824,7 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/model-prices", modelpriceH.List)
 				r.Put("/model-prices/{model_id}", modelpriceH.Upsert)
 				r.Post("/model-prices", modelpriceH.Upsert)
+				r.Post("/model-prices/sync", modelpriceH.SyncDefaults)
 				r.Delete("/model-prices/{model_id}", modelpriceH.Delete)
 			})
 		}
@@ -865,6 +921,19 @@ func runAutoMigrations(ctx context.Context, pool *pgxpool.Pool, log *logger.Logg
 		"migrations/000002_sso_users.up.sql",
 		"migrations/000003_guardrails.up.sql",
 		"migrations/000004_webhooks.up.sql",
+		"migrations/000005_budgets.up.sql",
+		"migrations/000006_org_members.up.sql",
+		"migrations/000007_routing_strategies.up.sql",
+		"migrations/000008_key_quotas.up.sql",
+		"migrations/000009_admin_events.up.sql",
+		"migrations/000010_provider_types.up.sql",
+		"migrations/000011_routing_notify.up.sql",
+		"migrations/000012_prompts.up.sql",
+		"migrations/000013_vertexai_provider.up.sql",
+		"migrations/000014_projects.up.sql",
+		"migrations/000015_model_prices.up.sql",
+		"migrations/000016_decouple_provider_types.up.sql",
+		"migrations/000017_request_audit_logs.up.sql",
 	}
 
 	for _, file := range migrationFiles {

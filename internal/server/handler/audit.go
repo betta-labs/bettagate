@@ -14,11 +14,12 @@ import (
 )
 
 type AuditHandler struct {
-	repo *postgres.AdminEventRepository
+	repo    *postgres.AdminEventRepository
+	reqRepo *postgres.RequestAuditRepository
 }
 
-func NewAuditHandler(repo *postgres.AdminEventRepository) *AuditHandler {
-	return &AuditHandler{repo: repo}
+func NewAuditHandler(repo *postgres.AdminEventRepository, reqRepo *postgres.RequestAuditRepository) *AuditHandler {
+	return &AuditHandler{repo: repo, reqRepo: reqRepo}
 }
 
 // List returns the admin audit trail. Only platform admins may read it.
@@ -48,6 +49,53 @@ func (h *AuditHandler) List(w http.ResponseWriter, r *http.Request) {
 		events = []*domainAudit.AdminEvent{}
 	}
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": events})
+}
+
+// ListRequests returns opt-in request/response text payload audit logs.
+func (h *AuditHandler) ListRequests(w http.ResponseWriter, r *http.Request) {
+	if h.reqRepo == nil {
+		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainAudit.RequestAuditLog{}})
+		return
+	}
+
+	orgID := r.URL.Query().Get("organization_id")
+	limit := 50
+	offset := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+
+	// Search single request_id if provided
+	if reqID := r.URL.Query().Get("request_id"); reqID != "" {
+		item, err := h.reqRepo.GetByRequestID(r.Context(), reqID)
+		if err != nil {
+			normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+			return
+		}
+		if item == nil {
+			normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainAudit.RequestAuditLog{}})
+			return
+		}
+		normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": []*domainAudit.RequestAuditLog{item}})
+		return
+	}
+
+	logs, err := h.reqRepo.ListByOrg(r.Context(), orgID, limit, offset)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+		return
+	}
+	if logs == nil {
+		logs = []*domainAudit.RequestAuditLog{}
+	}
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": logs})
 }
 
 // Export streams the admin audit trail as CSV (platform admins only).

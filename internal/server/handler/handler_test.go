@@ -146,7 +146,7 @@ func TestMemberAdd_Validation(t *testing.T) {
 }
 
 func TestAuditList_RequiresPlatformAdmin(t *testing.T) {
-	h := NewAuditHandler(nil)
+	h := NewAuditHandler(nil, nil)
 
 	// No admin context -> 403.
 	req := httptest.NewRequest("GET", "/api/v1/audit/events", nil)
@@ -205,7 +205,7 @@ func TestProjectHandlerValidation(t *testing.T) {
 }
 
 func TestAuditExport_RequiresPlatformAdmin(t *testing.T) {
-	h := NewAuditHandler(nil)
+	h := NewAuditHandler(nil, nil)
 
 	req := httptest.NewRequest("GET", "/api/v1/audit/export", nil)
 	rec := httptest.NewRecorder()

@@ -1,7 +1,9 @@
 package routing
 
 import (
+	"math/rand"
 	"sync"
+	"time"
 
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 )
@@ -101,5 +103,69 @@ func (s *SmoothWeightedSelector) SelectTarget(targets []RouteTarget, breakers *C
 
 	best.currentWeight -= totalWeight
 	res := best.target
+	return &res, nil
+}
+
+// CanaryWeightedSelector selects targets proportionally to their relative weights
+// (e.g., Target A Weight=90, Target B Weight=10 -> 90% / 10% canary traffic split),
+// automatically bypassing circuit-broken targets.
+type CanaryWeightedSelector struct {
+	mu  sync.Mutex
+	rnd *rand.Rand
+}
+
+func NewCanaryWeightedSelector() *CanaryWeightedSelector {
+	return &CanaryWeightedSelector{
+		rnd: rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+}
+
+func (s *CanaryWeightedSelector) SelectTarget(targets []RouteTarget, breakers *CircuitBreakerRegistry) (*RouteTarget, error) {
+	if len(targets) == 0 {
+		return nil, normalize.ErrNoHealthyUpstream
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var available []RouteTarget
+	totalWeight := 0
+
+	for _, t := range targets {
+		if breakers != nil && !breakers.Get(t.ProviderID).IsAvailable() {
+			continue
+		}
+		w := t.Weight
+		if w <= 0 {
+			w = 1
+		}
+		totalWeight += w
+		available = append(available, t)
+	}
+
+	if len(available) == 0 {
+		return nil, normalize.ErrNoHealthyUpstream
+	}
+
+	if len(available) == 1 {
+		res := available[0]
+		return &res, nil
+	}
+
+	r := s.rnd.Intn(totalWeight)
+	accum := 0
+	for _, t := range available {
+		w := t.Weight
+		if w <= 0 {
+			w = 1
+		}
+		accum += w
+		if r < accum {
+			res := t
+			return &res, nil
+		}
+	}
+
+	res := available[0]
 	return &res, nil
 }

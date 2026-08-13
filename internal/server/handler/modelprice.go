@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	domainModelPrice "github.com/betta-labs/bettagate/internal/domain/modelprice"
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
@@ -11,6 +12,8 @@ import (
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/go-chi/chi/v5"
 )
+
+const defaultUSDToCNYRate = 7.20
 
 type ModelPriceHandler struct {
 	repo *postgres.ModelPriceRepository
@@ -29,10 +32,22 @@ type upsertModelPriceRequest struct {
 }
 
 // List returns custom model price overrides joined with shipped catalog default templates.
+// Supports `currency=CNY` and `exchange_rate=7.2` query parameters for multi-currency UI rendering.
 func (h *ModelPriceHandler) List(w http.ResponseWriter, r *http.Request) {
 	orgID := r.URL.Query().Get("organization_id")
 	if orgID == "" {
 		orgID = defaultOrgID
+	}
+
+	currency := r.URL.Query().Get("currency")
+	rate := 1.0
+	if currency == "CNY" || currency == "rmb" {
+		rate = defaultUSDToCNYRate
+		if v := r.URL.Query().Get("exchange_rate"); v != "" {
+			if parsed, err := strconv.ParseFloat(v, 64); err == nil && parsed > 0 {
+				rate = parsed
+			}
+		}
 	}
 
 	var overrides []*domainModelPrice.ModelPrice
@@ -45,9 +60,69 @@ func (h *ModelPriceHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Apply currency exchange rate multiplier if requested
+	if rate != 1.0 && overrides != nil {
+		converted := make([]*domainModelPrice.ModelPrice, len(overrides))
+		for i, o := range overrides {
+			c := *o
+			c.InputPrice = c.InputPrice * rate
+			c.OutputPrice = c.OutputPrice * rate
+			converted[i] = &c
+		}
+		overrides = converted
+	}
+
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{
-		"data":      overrides,
-		"templates": gatewayProvider.ProviderTemplates,
+		"data":          overrides,
+		"templates":     gatewayProvider.ProviderTemplates,
+		"currency":      currency,
+		"exchange_rate": rate,
+	})
+}
+
+// SyncDefaults bulk populates all default model prices from shipped ProviderTemplates catalog into model_prices DB table.
+func (h *ModelPriceHandler) SyncDefaults(w http.ResponseWriter, r *http.Request) {
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "modelprice repository unavailable", "unavailable")
+		return
+	}
+
+	orgID := r.URL.Query().Get("organization_id")
+	if orgID == "" {
+		orgID = defaultOrgID
+	}
+	orgID, ok := resolveWritableOrg(w, r, orgID)
+	if !ok {
+		return
+	}
+
+	userID := gwMiddleware.AdminUserIDFromContext(r.Context())
+	updatedBy := "catalog-sync"
+	if userID != "" {
+		updatedBy = userID
+	}
+
+	syncedCount := 0
+	for _, tmpl := range gatewayProvider.ProviderTemplates {
+		for _, m := range tmpl.Models {
+			mp := &domainModelPrice.ModelPrice{
+				OrgID:        orgID,
+				ModelID:      m.ModelID,
+				ProviderType: string(tmpl.Type),
+				InputPrice:   m.DefaultInputPrice,
+				OutputPrice:  m.DefaultOutputPrice,
+				UpdatedBy:    updatedBy,
+			}
+			if _, err := h.repo.Upsert(r.Context(), mp); err == nil {
+				syncedCount++
+			}
+		}
+	}
+
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{
+		"status":       "synced",
+		"synced_count": syncedCount,
+		"org_id":       orgID,
 	})
 }
 

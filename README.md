@@ -4,6 +4,11 @@
 
 [English](README.md) · [简体中文](README-zh.md)
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/betta-labs/bettagate.svg)](https://pkg.go.dev/github.com/betta-labs/bettagate)
+[![Go Report Card](https://goreportcard.com/badge/github.com/betta-labs/bettagate)](https://goreportcard.com/report/github.com/betta-labs/bettagate)
+[![CI Build](https://github.com/betta-labs/bettagate/actions/workflows/ci.yml/badge.svg)](https://github.com/betta-labs/bettagate/actions)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+
 > **North Star:** First become an excellent Gateway; let real usage data tell us what the Control Plane should become.
 
 ---

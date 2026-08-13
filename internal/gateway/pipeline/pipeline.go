@@ -43,6 +43,7 @@ type DataPipeline struct {
 	healthStore      routing.HealthStateStore
 	promptResolver   func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error)
 	wrrSelector      *routing.SmoothWeightedSelector
+	canarySelector   *routing.CanaryWeightedSelector
 	prioritySelector *routing.PrioritySelector
 }
 
@@ -74,6 +75,7 @@ func NewDataPipeline(
 		breakers:         breakers,
 		priceLookup:      priceLookup,
 		wrrSelector:      routing.NewSmoothWeightedSelector(),
+		canarySelector:   routing.NewCanaryWeightedSelector(),
 		prioritySelector: &routing.PrioritySelector{},
 	}
 }
@@ -161,7 +163,19 @@ func (p *DataPipeline) getOrderedTargets(route *routing.ResolvedRoute) []routing
 	if len(route.Targets) <= 1 {
 		return route.Targets
 	}
-	if route.Strategy == "weighted" || route.Strategy == "round_robin" || route.Strategy == "canary" {
+	if route.Strategy == "canary" {
+		primary, err := p.canarySelector.SelectTarget(route.Targets, p.breakers)
+		if err == nil && primary != nil {
+			ordered := []routing.RouteTarget{*primary}
+			for _, t := range route.Targets {
+				if t.ProviderID != primary.ProviderID || t.ModelID != primary.ModelID {
+					ordered = append(ordered, t)
+				}
+			}
+			return ordered
+		}
+	}
+	if route.Strategy == "weighted" || route.Strategy == "round_robin" {
 		primary, err := p.wrrSelector.SelectTarget(route.Targets, p.breakers)
 		if err == nil && primary != nil {
 			ordered := []routing.RouteTarget{*primary}

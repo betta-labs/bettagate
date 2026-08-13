@@ -1,0 +1,35 @@
+name: 🤖 New Provider Support Request
+description: Request integration or pre-configured catalog support for a new AI model provider.
+title: "[Provider]: Support "
+labels: ["provider", "enhancement"]
+body:
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider Name
+      placeholder: e.g. Perplexity AI / Replicate / Together AI
+    validations:
+      required: true
+  - type: input
+    id: api_doc
+    attributes:
+      label: Provider API Documentation URL
+      placeholder: https://docs.provider.com/api-reference
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol_type
+    attributes:
+      label: API Wire Format Type
+      options:
+        - OpenAI Compatible (/v1/chat/completions)
+        - Custom Anthropic Format
+        - Custom Gemini Format
+        - Other / Proprietary
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Key Models & Details
+      description: List primary model IDs and any special authentication requirements (e.g. Bearer token, Custom Header, SigV4).
