@@ -16,6 +16,7 @@ type RedisDistributedStore struct {
 }
 
 var _ CircuitStateStore = (*RedisDistributedStore)(nil)
+var _ HealthStateStore = (*RedisDistributedStore)(nil)
 
 func NewRedisDistributedStore(redisAddr string, rpmLimit int) *RedisDistributedStore {
 	return &RedisDistributedStore{
@@ -108,6 +109,36 @@ func (s *RedisDistributedStore) IsCircuitInCooldown(providerID string) bool {
 		return false
 	}
 	key := fmt.Sprintf("bettagate:circuit:cooldown:%s", providerID)
+	res, err := s.client.Do("EXISTS", key)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(res, ":1")
+}
+
+// SetProviderHealth implements HealthStateStore: healthy clears the shared
+// down-marker; unhealthy persists it with a TTL.
+func (s *RedisDistributedStore) SetProviderHealth(providerID string, healthy bool, ttl time.Duration) {
+	if s.client == nil {
+		return
+	}
+	key := fmt.Sprintf("bettagate:health:%s", providerID)
+	if healthy {
+		_, _ = s.client.Do("DEL", key)
+		return
+	}
+	if ttl <= 0 {
+		ttl = 30 * time.Second
+	}
+	_, _ = s.client.Do("SET", key, "down", "EX", strconv.Itoa(int(ttl.Seconds())))
+}
+
+// IsProviderHealthDown implements HealthStateStore.
+func (s *RedisDistributedStore) IsProviderHealthDown(providerID string) bool {
+	if s.client == nil {
+		return false
+	}
+	key := fmt.Sprintf("bettagate:health:%s", providerID)
 	res, err := s.client.Do("EXISTS", key)
 	if err != nil {
 		return false

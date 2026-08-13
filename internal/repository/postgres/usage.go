@@ -303,6 +303,51 @@ func (r *UsageRepository) GetTimeseries(ctx context.Context, orgID string, from,
 	return points, nil
 }
 
+// GetProjectBreakdown returns per-project usage/cost rollups (project bound
+// via the API key), ordered by cost descending.
+func (r *UsageRepository) GetProjectBreakdown(ctx context.Context, orgID string, from, to time.Time) ([]*domainUsage.UsageSummary, error) {
+	query := `
+		SELECT COALESCE(p.name, 'unassigned'),
+		       COUNT(*),
+		       COALESCE(SUM(u.input_tokens), 0),
+		       COALESCE(SUM(u.output_tokens), 0),
+		       COALESCE(SUM(u.total_tokens), 0),
+		       COALESCE(SUM(u.estimated_cost), 0.0)
+		FROM usage_events u
+		LEFT JOIN api_keys k ON k.id = u.api_key_id
+		LEFT JOIN projects p ON p.id = k.project_id
+		WHERE u.organization_id = $1::uuid AND u.created_at >= $2 AND u.created_at <= $3
+		GROUP BY p.name
+		ORDER BY 6 DESC
+	`
+	rows, err := r.pool.Query(ctx, query, orgID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("usage: project breakdown failed: %w", err)
+	}
+	defer rows.Close()
+
+	var summaries []*domainUsage.UsageSummary
+	for rows.Next() {
+		s := &domainUsage.UsageSummary{OrgID: orgID, PeriodStart: from, PeriodEnd: to}
+		if err := rows.Scan(&s.ProjectName, &s.TotalRequests, &s.TotalPromptTokens, &s.TotalCompletionTokens, &s.TotalTokens, &s.TotalCost); err != nil {
+			return nil, fmt.Errorf("usage: scan project breakdown: %w", err)
+		}
+		summaries = append(summaries, s)
+	}
+	return summaries, nil
+}
+
+// DeleteOlderThan removes usage events older than the given number of days
+// (GDPR / retention policy).
+func (r *UsageRepository) DeleteOlderThan(ctx context.Context, days int) (int64, error) {
+	query := `DELETE FROM usage_events WHERE created_at < now() - make_interval(days => $1)`
+	tag, err := r.pool.Exec(ctx, query, days)
+	if err != nil {
+		return 0, fmt.Errorf("usage: retention delete failed: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 func (r *UsageRepository) ListEvents(ctx context.Context, limit int) ([]*domainUsage.UsageEvent, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50

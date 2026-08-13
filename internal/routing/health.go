@@ -11,14 +11,24 @@ import (
 const (
 	DefaultProbeInterval = 60 * time.Second
 	DefaultProbeTimeout  = 5 * time.Second
+	defaultHealthTTL     = 30 * time.Second
 )
+
+// HealthStateStore shares provider health across gateway replicas so a probe
+// failure observed by one instance routes traffic away on all of them.
+type HealthStateStore interface {
+	SetProviderHealth(providerID string, healthy bool, ttl time.Duration)
+	IsProviderHealthDown(providerID string) bool
+}
 
 // HealthProber manages background prober goroutines that periodically test upstream provider health.
 type HealthProber struct {
-	interval   time.Duration
-	timeout    time.Duration
-	httpClient *http.Client
-	breakers   *CircuitBreakerRegistry
+	interval    time.Duration
+	timeout     time.Duration
+	httpClient  *http.Client
+	breakers    *CircuitBreakerRegistry
+	healthStore HealthStateStore
+	healthTTL   time.Duration
 
 	mu        sync.RWMutex
 	providers map[string]string // providerID -> baseURL
@@ -44,9 +54,15 @@ func NewHealthProber(
 		timeout:    timeout,
 		httpClient: httpClient,
 		breakers:   breakers,
+		healthTTL:  defaultHealthTTL,
 		providers:  make(map[string]string),
 		stopCh:     make(chan struct{}),
 	}
+}
+
+// SetHealthStore attaches a shared health state store (e.g. Redis).
+func (hp *HealthProber) SetHealthStore(store HealthStateStore) {
+	hp.healthStore = store
 }
 
 // RegisterProvider registers or updates an upstream provider's base URL for active health probing.
@@ -117,6 +133,7 @@ func (hp *HealthProber) ProbeSingle(parentCtx context.Context, providerID, baseU
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
+		hp.recordHealth(providerID, false)
 		if hp.breakers != nil {
 			hp.breakers.Get(providerID).RecordFailure(http.StatusInternalServerError)
 		}
@@ -125,6 +142,7 @@ func (hp *HealthProber) ProbeSingle(parentCtx context.Context, providerID, baseU
 
 	resp, err := hp.httpClient.Do(req)
 	if err != nil {
+		hp.recordHealth(providerID, false)
 		if hp.breakers != nil {
 			hp.breakers.Get(providerID).RecordFailure(http.StatusGatewayTimeout)
 		}
@@ -138,5 +156,12 @@ func (hp *HealthProber) ProbeSingle(parentCtx context.Context, providerID, baseU
 		} else {
 			hp.breakers.Get(providerID).RecordFailure(resp.StatusCode)
 		}
+	}
+	hp.recordHealth(providerID, resp.StatusCode >= 200 && resp.StatusCode < 400)
+}
+
+func (hp *HealthProber) recordHealth(providerID string, healthy bool) {
+	if hp.healthStore != nil {
+		hp.healthStore.SetProviderHealth(providerID, healthy, hp.healthTTL)
 	}
 }

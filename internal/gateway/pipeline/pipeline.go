@@ -40,6 +40,7 @@ type DataPipeline struct {
 	cache            *cache.SemanticCache
 	exactCache       *cache.ExactCache
 	exactTTL         time.Duration
+	healthStore      routing.HealthStateStore
 	promptResolver   func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error)
 	wrrSelector      *routing.SmoothWeightedSelector
 	prioritySelector *routing.PrioritySelector
@@ -196,6 +197,11 @@ func (p *DataPipeline) SetExactCache(c *cache.ExactCache, ttl time.Duration) {
 	p.exactTTL = ttl
 }
 
+// SetHealthStore enables shared provider-health filtering across replicas.
+func (p *DataPipeline) SetHealthStore(store routing.HealthStateStore) {
+	p.healthStore = store
+}
+
 // SetPromptResolver enables prompt template injection via the
 // X-BettaGate-Prompt-ID header (rendered with X-BettaGate-Prompt-Variables).
 func (p *DataPipeline) SetPromptResolver(resolver func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error)) {
@@ -324,6 +330,10 @@ func (p *DataPipeline) resolveRoute(ctx context.Context, pCtx *PipelineContext, 
 func (p *DataPipeline) lookupProvider(providerID string, model string) (provider.Provider, error) {
 	if p.providerLookup == nil {
 		return nil, fmt.Errorf("pipeline: no provider lookup configured")
+	}
+	if p.healthStore != nil && p.healthStore.IsProviderHealthDown(providerID) {
+		p.metrics.RecordRequest(providerID, model, "503", "provider_unhealthy")
+		return nil, normalize.ErrNoHealthyUpstream
 	}
 	prov, err := p.providerLookup(providerID)
 	if err != nil || prov == nil {

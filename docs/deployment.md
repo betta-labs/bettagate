@@ -112,6 +112,16 @@ Manage prompts via `/api/v1/prompts` (create, list, get, update, delete) and
 Usage events mark `metadata.cache_type=exact|semantic` and the
 `/api/v1/usage/timeseries` endpoint powers the 14-day usage/error dashboard.
 
+## Data Retention & Compliance
+
+Set `BG_RETENTION_DAYS` (e.g. `90`) to prune `usage_events` and `admin_events`
+older than the window on a daily background job. See `docs/compliance.md` for
+the SOC 2 / GDPR control mapping.
+
+Provider health probe results are shared across replicas via Redis
+(`bettagate:health:*`), so a probe failure observed by one instance routes
+traffic away on all instances until the down-marker expires.
+
 ## Semantic Cache
 
 The gateway can serve semantically similar requests from a response cache

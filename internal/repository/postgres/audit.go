@@ -72,3 +72,13 @@ func (r *AdminEventRepository) List(ctx context.Context, limit int) ([]*domainAu
 	}
 	return events, nil
 }
+
+// DeleteOlderThan removes admin audit events older than the retention window.
+func (r *AdminEventRepository) DeleteOlderThan(ctx context.Context, days int) (int64, error) {
+	query := `DELETE FROM admin_events WHERE created_at < now() - make_interval(days => $1)`
+	tag, err := r.pool.Exec(ctx, query, days)
+	if err != nil {
+		return 0, fmt.Errorf("audit: retention delete failed: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
