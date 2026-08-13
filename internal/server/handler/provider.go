@@ -15,6 +15,7 @@ import (
 type ProviderHandler struct {
 	repo       *postgres.ProviderRepository
 	invalidate func(providerID string) // drops the cached Provider instance, if wired
+	validate   func(pType gatewayProvider.ProviderType, cfg gatewayProvider.Config) error
 }
 
 func NewProviderHandler(repo *postgres.ProviderRepository, invalidators ...func(providerID string)) *ProviderHandler {
@@ -23,6 +24,12 @@ func NewProviderHandler(repo *postgres.ProviderRepository, invalidators ...func(
 		h.invalidate = invalidators[0]
 	}
 	return h
+}
+
+// SetValidator registers a config-validation hook (dry-run factory) so
+// provider create/update fails fast instead of on the first request.
+func (h *ProviderHandler) SetValidator(fn func(pType gatewayProvider.ProviderType, cfg gatewayProvider.Config) error) {
+	h.validate = fn
 }
 
 type createProviderRequest struct {
@@ -67,6 +74,16 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 		BaseURL:  req.BaseURL,
 		Status:   "active",
 		Metadata: req.Metadata,
+	}
+
+	if h.validate != nil {
+		if err := h.validate(gatewayProvider.ProviderType(req.Type), gatewayProvider.Config{
+			BaseURL: req.BaseURL, APIKey: req.APIKey, Metadata: req.Metadata,
+		}); err != nil {
+			normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error",
+				err.Error(), "invalid_provider_config")
+			return
+		}
 	}
 
 	if err := h.repo.Create(r.Context(), p); err != nil {
@@ -204,6 +221,20 @@ func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Metadata != nil {
 		existing.Metadata = req.Metadata
+	}
+
+	if (req.BaseURL != "" || req.APIKey != "" || req.Metadata != nil) && h.validate != nil {
+		cfg := gatewayProvider.Config{BaseURL: existing.BaseURL, Metadata: existing.Metadata}
+		if req.APIKey != "" {
+			cfg.APIKey = req.APIKey
+		} else if key, keyErr := h.repo.GetDecryptedAPIKey(r.Context(), id); keyErr == nil {
+			cfg.APIKey = key
+		}
+		if err := h.validate(gatewayProvider.ProviderType(existing.Type), cfg); err != nil {
+			normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error",
+				err.Error(), "invalid_provider_config")
+			return
+		}
 	}
 
 	if err := h.repo.Update(r.Context(), existing); err != nil {

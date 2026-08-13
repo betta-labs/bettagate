@@ -9,6 +9,7 @@ package register
 //	import _ "github.com/betta-labs/bettagate/internal/provider/register"
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/betta-labs/bettagate/internal/provider"
@@ -26,130 +27,190 @@ import (
 
 func init() {
 	provider.RegisterConstructor(provider.ProviderTypeOpenAI,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return openai.NewClient(id, name, baseURL, apiKey, httpClient)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeOpenAI)
+			}
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("openai: api_key is required")
+			}
+			return openai.NewClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeCompatible,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeCompatible, httpClient)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeCompatible)
+			}
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("openai-compatible: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeCompatible, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeAnthropic,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return anthropic.NewClient(id, name, baseURL, apiKey, httpClient)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeAnthropic)
+			}
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("anthropic: api_key is required")
+			}
+			return anthropic.NewClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeGemini,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return gemini.NewClient(id, name, baseURL, apiKey, httpClient)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeGemini)
+			}
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("gemini: api_key is required")
+			}
+			return gemini.NewClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeDeepSeek,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return deepseek.NewClient(id, name, baseURL, apiKey)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			return deepseek.NewClientWithConfig(cfg, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeKimi,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://api.moonshot.cn/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeKimi)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeKimi, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("kimi: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeKimi, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeZhipu,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://open.bigmodel.cn/api/paas/v4/"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeZhipu)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeZhipu, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("zhipu: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeZhipu, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeQwen,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeQwen)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeQwen, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("qwen: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeQwen, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeAzure,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return azure.NewClient(id, name, baseURL, apiKey)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			return azure.NewClientWithConfig(cfg, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeBedrock,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return bedrock.NewClient(id, name, baseURL, apiKey)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			return bedrock.NewClientWithConfig(cfg, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeQianfan,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return qianfan.NewClient(id, name, baseURL, apiKey)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			return qianfan.NewClientWithConfig(cfg, httpClient)
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeBailian,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return bailian.NewClient(id, name, baseURL, apiKey)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeBailian)
+			}
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("bailian: api_key is required")
+			}
+			return bailian.NewClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeVolcengine,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return volcengine.NewClient(id, name, baseURL, apiKey)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeVolcengine)
+			}
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("volcengine: api_key is required")
+			}
+			return volcengine.NewClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey), nil
 		})
 
 	// --- OpenAI-compatible international & domestic (P1 expansion) ---
 	provider.RegisterConstructor(provider.ProviderTypeMistral,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://api.mistral.ai/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeMistral)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeMistral, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("mistral: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeMistral, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeCohere,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://api.cohere.com/compatibility/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeCohere)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeCohere, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("cohere: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeCohere, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeOllama,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "http://localhost:11434/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeOllama)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeOllama, httpClient)
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeOllama, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeYi,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://api.01.ai/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeYi)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeYi, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("yi: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeYi, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeBaichuan,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://api.baichuan-ai.com/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeBaichuan)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeBaichuan, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("baichuan: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeBaichuan, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeHunyuan,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			if baseURL == "" {
-				baseURL = "https://api.hunyuan.cloud.tencent.com/v1"
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			if cfg.BaseURL == "" {
+				cfg.BaseURL = provider.DefaultBaseURL(provider.ProviderTypeHunyuan)
 			}
-			return openai.NewTypedClient(id, name, baseURL, apiKey, provider.ProviderTypeHunyuan, httpClient)
+			if cfg.APIKey == "" {
+				return nil, fmt.Errorf("hunyuan: api_key is required")
+			}
+			return openai.NewTypedClient(cfg.ID, cfg.Name, cfg.BaseURL, cfg.APIKey, provider.ProviderTypeHunyuan, httpClient), nil
 		})
 
 	provider.RegisterConstructor(provider.ProviderTypeVertexAI,
-		func(id, name, baseURL, apiKey string, httpClient *http.Client) provider.Provider {
-			return vertexai.NewClient(id, name, baseURL, apiKey)
+		func(cfg provider.Config, httpClient *http.Client) (provider.Provider, error) {
+			return vertexai.NewClientWithConfig(cfg, httpClient)
 		})
 }

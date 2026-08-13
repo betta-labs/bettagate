@@ -145,3 +145,37 @@ func TestChatStream_TextDeltasAndUsage(t *testing.T) {
 		t.Errorf("stream mismatch: content=%q usage=%+v", content, usage)
 	}
 }
+
+func TestNewClientWithConfig_MetadataRegion(t *testing.T) {
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/token" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok-r", "expires_in": 3600})
+			return
+		}
+		if !strings.Contains(r.URL.Path, "/locations/asia-east1/publishers/google/models/gemini-2.0-flash:generateContent") {
+			t.Errorf("metadata region not applied: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{
+			"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],
+			"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1,"totalTokenCount":2}
+		}`))
+	}))
+	defer srv.Close()
+
+	client, err := NewClientWithConfig(provider.Config{
+		ID: "prov-v", Name: "VertexAI", BaseURL: srv.URL,
+		APIKey:   serviceAccountJSON(t, key, srv.URL+"/token"),
+		Metadata: map[string]any{provider.MetadataRegion: "asia-east1"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewClientWithConfig failed: %v", err)
+	}
+	if _, err := client.Chat(context.Background(), &provider.ChatRequest{
+		Model:    "gemini-2.0-flash",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("Chat failed: %v", err)
+	}
+}

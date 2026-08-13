@@ -24,6 +24,10 @@ type Client struct {
 	httpClient *http.Client
 }
 
+const defaultAPIVersion = "2024-02-01"
+
+// NewClient constructs an Azure client with legacy defaults (hardcoded
+// api-version and a fresh HTTP client). Prefer NewClientWithConfig.
 func NewClient(id, name, baseURL, apiKey string) *Client {
 	if !strings.HasSuffix(baseURL, "/") {
 		baseURL += "/"
@@ -33,9 +37,41 @@ func NewClient(id, name, baseURL, apiKey string) *Client {
 		name:       name,
 		baseURL:    baseURL,
 		apiKey:     apiKey,
-		apiVersion: "2024-02-01",
+		apiVersion: defaultAPIVersion,
 		httpClient: provider.NewHTTPClient(120 * time.Second),
 	}
+}
+
+// NewClientWithConfig builds an Azure client from structured config. It reads
+// api_version from metadata (falling back to the default), validates required
+// fields, and honors the injected http.Client.
+func NewClientWithConfig(cfg provider.Config, httpClient *http.Client) (*Client, error) {
+	if cfg.BaseURL == "" {
+		return nil, fmt.Errorf("azure: base_url is required")
+	}
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("azure: api_key is required")
+	}
+	apiVersion := cfg.MetadataString(provider.MetadataAPIVersion)
+	if apiVersion == "" {
+		apiVersion = defaultAPIVersion
+	}
+	baseURL := cfg.BaseURL
+	if !strings.HasSuffix(baseURL, "/") {
+		baseURL += "/"
+	}
+	hc := httpClient
+	if hc == nil {
+		hc = provider.NewHTTPClient(120 * time.Second)
+	}
+	return &Client{
+		id:         cfg.ID,
+		name:       cfg.Name,
+		baseURL:    baseURL,
+		apiKey:     cfg.APIKey,
+		apiVersion: apiVersion,
+		httpClient: hc,
+	}, nil
 }
 
 func (c *Client) ID() string                  { return c.id }

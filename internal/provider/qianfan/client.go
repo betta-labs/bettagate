@@ -36,6 +36,30 @@ func NewClient(id, name, baseURL, apiKey string) *Client {
 	}
 }
 
+// NewClientWithConfig builds a Qianfan client from structured config and
+// honors the injected http.Client. The credential is an access token or
+// API_Key:Secret_Key pair.
+func NewClientWithConfig(cfg provider.Config, httpClient *http.Client) (*Client, error) {
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("qianfan: api_key (access token or API_Key:Secret_Key) is required")
+	}
+	baseURL := cfg.BaseURL
+	if baseURL == "" {
+		baseURL = "https://aip.baidubce.com"
+	}
+	hc := httpClient
+	if hc == nil {
+		hc = provider.NewHTTPClient(120 * time.Second)
+	}
+	return &Client{
+		id:         cfg.ID,
+		name:       cfg.Name,
+		baseURL:    strings.TrimSuffix(baseURL, "/"),
+		apiKey:     cfg.APIKey,
+		httpClient: hc,
+	}, nil
+}
+
 func (c *Client) ID() string                  { return c.id }
 func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeQianfan }

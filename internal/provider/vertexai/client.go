@@ -78,7 +78,6 @@ func NewClient(id, name, regionOrBase, apiKey string) *Client {
 			}
 		}
 	}
-
 	return &Client{
 		id:          id,
 		name:        name,
@@ -90,6 +89,79 @@ func NewClient(id, name, regionOrBase, apiKey string) *Client {
 		privateKey:  key,
 		httpClient:  provider.NewHTTPClient(120 * time.Second),
 	}
+}
+
+// NewClientWithConfig builds a Vertex AI client from structured config. The
+// region is taken from metadata["region"] when present, falling back to the
+// legacy convention where base_url carries the region (or a full endpoint).
+// The credential must be a valid service-account JSON; misconfiguration fails
+// fast here instead of on the first request.
+func NewClientWithConfig(cfg provider.Config, httpClient *http.Client) (*Client, error) {
+	baseURL := ""
+	region := cfg.MetadataString(provider.MetadataRegion)
+	legacy := cfg.BaseURL
+	if strings.HasPrefix(legacy, "http://") || strings.HasPrefix(legacy, "https://") {
+		// A custom endpoint — the region must come from metadata, otherwise
+		// default to us-central1.
+		baseURL = strings.TrimSuffix(legacy, "/")
+		if region == "" {
+			region = "us-central1"
+		}
+	} else if region == "" {
+		// Legacy convention: base_url carries the region.
+		region = legacy
+	}
+	if region == "" {
+		region = "us-central1"
+	}
+	if baseURL == "" {
+		baseURL = "https://" + region + "-aiplatform.googleapis.com"
+	}
+
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("vertexai: api_key (service account JSON) is required")
+	}
+	var sa serviceAccount
+	if err := json.Unmarshal([]byte(cfg.APIKey), &sa); err != nil {
+		return nil, fmt.Errorf("vertexai: api_key must be a service account JSON: %w", err)
+	}
+	if sa.ClientEmail == "" || sa.PrivateKey == "" {
+		return nil, fmt.Errorf("vertexai: service account JSON is missing client_email or private_key")
+	}
+	if sa.TokenURI == "" {
+		sa.TokenURI = "https://oauth2.googleapis.com/token"
+	}
+	var key *rsa.PrivateKey
+	if block, _ := pem.Decode([]byte(sa.PrivateKey)); block != nil {
+		if parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
+			if rsaKey, ok := parsed.(*rsa.PrivateKey); ok {
+				key = rsaKey
+			}
+		}
+	}
+	if key == nil {
+		return nil, fmt.Errorf("vertexai: service account private_key is not a valid RSA PKCS#8 key")
+	}
+	project := cfg.MetadataString(provider.MetadataProject)
+	if project == "" {
+		project = sa.ProjectID
+	}
+	hc := httpClient
+	if hc == nil {
+		hc = provider.NewHTTPClient(120 * time.Second)
+	}
+
+	return &Client{
+		id:          cfg.ID,
+		name:        cfg.Name,
+		baseURL:     baseURL,
+		region:      region,
+		project:     project,
+		clientEmail: sa.ClientEmail,
+		tokenURI:    sa.TokenURI,
+		privateKey:  key,
+		httpClient:  hc,
+	}, nil
 }
 
 func (c *Client) ID() string                  { return c.id }

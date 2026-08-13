@@ -91,6 +91,40 @@ func TestChatStream_EmitsContentAndUsage(t *testing.T) {
 	}
 }
 
+func TestNewClientWithConfig_MetadataAPIVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query().Get("api-version"); got != "2025-05-01-preview" {
+			t.Errorf("api-version = %q, want 2025-05-01-preview", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"c","model":"gpt-4o","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{}}`))
+	}))
+	defer srv.Close()
+
+	client, err := NewClientWithConfig(provider.Config{
+		ID: "prov-az", Name: "Azure", BaseURL: srv.URL + "/", APIKey: "az-key",
+		Metadata: map[string]any{provider.MetadataAPIVersion: "2025-05-01-preview"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewClientWithConfig failed: %v", err)
+	}
+	if _, err := client.Chat(context.Background(), &provider.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("Chat failed: %v", err)
+	}
+}
+
+func TestNewClientWithConfig_Validation(t *testing.T) {
+	if _, err := NewClientWithConfig(provider.Config{APIKey: "az-key"}, nil); err == nil {
+		t.Error("expected error for missing base_url")
+	}
+	if _, err := NewClientWithConfig(provider.Config{BaseURL: "https://x.openai.azure.com/"}, nil); err == nil {
+		t.Error("expected error for missing api_key")
+	}
+}
+
 func TestEmbeddings_Contract(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.URL.Path, "/openai/deployments/text-embedding-3-small/embeddings") {

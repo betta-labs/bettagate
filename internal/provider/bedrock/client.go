@@ -29,8 +29,6 @@ type Client struct {
 func NewClient(id, name, region, apiKey string) *Client {
 	baseURL := ""
 	if strings.HasPrefix(region, "http://") || strings.HasPrefix(region, "https://") {
-		// The provider entry may pass a custom endpoint instead of a region
-		// (used for gateway mocks / private deployments).
 		baseURL = strings.TrimSuffix(region, "/")
 		region = "us-east-1"
 	}
@@ -48,7 +46,6 @@ func NewClient(id, name, region, apiKey string) *Client {
 	if len(parts) >= 3 {
 		sessionToken = strings.Join(parts[2:], ":")
 	}
-
 	return &Client{
 		id:           id,
 		name:         name,
@@ -59,6 +56,57 @@ func NewClient(id, name, region, apiKey string) *Client {
 		sessionToken: sessionToken,
 		httpClient:   provider.NewHTTPClient(120 * time.Second),
 	}
+}
+
+// NewClientWithConfig builds a Bedrock client from structured config. The
+// region is taken from metadata["region"] when present (preferred), falling
+// back to the legacy convention where base_url carries the region. Credentials
+// are accessKey:secretKey[:sessionToken]; misconfiguration fails fast here.
+func NewClientWithConfig(cfg provider.Config, httpClient *http.Client) (*Client, error) {
+	region := cfg.MetadataString(provider.MetadataRegion)
+	baseURL := ""
+	legacy := cfg.BaseURL
+	if strings.HasPrefix(legacy, "http://") || strings.HasPrefix(legacy, "https://") {
+		// A custom endpoint (gateway mocks / private deployments) — the region
+		// must come from metadata, otherwise default to us-east-1.
+		baseURL = strings.TrimSuffix(legacy, "/")
+		if region == "" {
+			region = "us-east-1"
+		}
+	} else if region == "" {
+		// Legacy convention: base_url carries the region.
+		region = legacy
+	}
+	if region == "" {
+		region = "us-east-1"
+	}
+	if cfg.APIKey == "" {
+		return nil, fmt.Errorf("bedrock: api_key (accessKey:secretKey[:sessionToken]) is required")
+	}
+	parts := strings.Split(cfg.APIKey, ":")
+	if len(parts) < 2 {
+		return nil, fmt.Errorf("bedrock: api_key must be accessKey:secretKey[:sessionToken]")
+	}
+	ak, sk := parts[0], parts[1]
+	sessionToken := ""
+	if len(parts) >= 3 {
+		sessionToken = strings.Join(parts[2:], ":")
+	}
+	hc := httpClient
+	if hc == nil {
+		hc = provider.NewHTTPClient(120 * time.Second)
+	}
+
+	return &Client{
+		id:           cfg.ID,
+		name:         cfg.Name,
+		region:       region,
+		baseURL:      baseURL,
+		accessKey:    ak,
+		secretKey:    sk,
+		sessionToken: sessionToken,
+		httpClient:   hc,
+	}, nil
 }
 
 func (c *Client) ID() string                  { return c.id }

@@ -144,6 +144,13 @@ func New(cfg *config.Config) (*App, error) {
 	providerRegistry := map[string]provider.Provider{}
 	var providerMu sync.RWMutex
 
+	// validateProviderConfig dry-runs the factory so misconfiguration surfaces
+	// when a provider is created/updated instead of on the first request.
+	validateProviderConfig := func(pType provider.ProviderType, cfg provider.Config) error {
+		_, err := providerFactory.CreateProvider(pType, cfg)
+		return err
+	}
+
 	// invalidateProviderCache drops a cached Provider instance so the next
 	// lookup rebuilds it from DB (picks up base_url / api_key / metadata edits).
 	invalidateProviderCache := func(providerID string) {
@@ -171,9 +178,14 @@ func New(cfg *config.Config) (*App, error) {
 			return nil, fmt.Errorf("provider lookup credential: %w", keyErr)
 		}
 		inst, factErr := providerFactory.CreateProvider(
-			pDomain.ID, pDomain.Name,
 			provider.ProviderType(pDomain.Type),
-			pDomain.BaseURL, apiKey,
+			provider.Config{
+				ID:       pDomain.ID,
+				Name:     pDomain.Name,
+				BaseURL:  pDomain.BaseURL,
+				APIKey:   apiKey,
+				Metadata: pDomain.Metadata,
+			},
 		)
 		if factErr != nil {
 			return nil, fmt.Errorf("provider factory: %w", factErr)
@@ -633,6 +645,7 @@ func New(cfg *config.Config) (*App, error) {
 
 		if dbPool != nil {
 			providerH := serverHandler.NewProviderHandler(providerRepo, invalidateProviderCache)
+			providerH.SetValidator(validateProviderConfig)
 			apikeyH := serverHandler.NewAPIKeyHandler(apikeyRepo)
 			routingH := serverHandler.NewRoutingHandler(routingRepo, resolver)
 			usageH := serverHandler.NewUsageHandler(usageRepo)

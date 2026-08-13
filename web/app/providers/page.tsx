@@ -27,6 +27,7 @@ export default function ProvidersPage() {
     const [type, setType] = useState("openai");
     const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
     const [apiKey, setApiKey] = useState("");
+    const [metadataText, setMetadataText] = useState("");
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
@@ -103,6 +104,19 @@ export default function ProvidersPage() {
             setError("Please fill in all required fields");
             return;
         }
+        let metadata: Record<string, unknown> | undefined;
+        if (metadataText.trim() !== "") {
+            try {
+                const parsed = JSON.parse(metadataText);
+                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+                    throw new Error("metadata must be a JSON object");
+                }
+                metadata = parsed;
+            } catch (parseErr: any) {
+                setError(`Invalid metadata JSON: ${parseErr.message || parseErr}`);
+                return;
+            }
+        }
 
         setSubmitting(true);
         try {
@@ -111,10 +125,12 @@ export default function ProvidersPage() {
                 type,
                 base_url: baseUrl,
                 api_key: apiKey,
+                metadata,
             });
             setShowModal(false);
             setName("");
             setApiKey("");
+            setMetadataText("");
             fetchProviders();
         } catch (err: any) {
             setError(err.message || "Failed to create provider");
@@ -549,6 +565,22 @@ export default function ProvidersPage() {
                                     onChange={(e) => setApiKey(e.target.value)}
                                     required
                                 />
+                            </div>
+
+                            <div className="form-group">
+                                <label className="form-label">
+                                    Metadata JSON ({t("common.optional")})
+                                </label>
+                                <textarea
+                                    className="form-input"
+                                    rows={3}
+                                    placeholder={'{"region":"us-east-1","api_version":"2025-05-01-preview"}'}
+                                    value={metadataText}
+                                    onChange={(e) => setMetadataText(e.target.value)}
+                                />
+                                <small className="form-hint">
+                                    region (Bedrock/VertexAI), api_version (Azure), project (VertexAI)
+                                </small>
                             </div>
 
                             <div

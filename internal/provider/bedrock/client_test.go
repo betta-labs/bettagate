@@ -134,6 +134,48 @@ func TestChatStream_ConverseStreamEvents(t *testing.T) {
 	}
 }
 
+func TestNewClientWithConfig_MetadataRegion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/model/amazon.nova-micro-v1:0/converse" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		auth := r.Header.Get("Authorization")
+		if !strings.Contains(auth, "AWS4-HMAC-SHA256") {
+			t.Errorf("missing SigV4 authorization header: %q", auth)
+		}
+		// The credential scope embeds the region; it must come from metadata.
+		if !strings.Contains(auth, "ap-southeast-1") {
+			t.Errorf("SigV4 scope missing metadata region: %q", auth)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"usage":{},"stopReason":"end_turn"}`))
+	}))
+	defer srv.Close()
+
+	client, err := NewClientWithConfig(provider.Config{
+		ID: "prov-br", Name: "Bedrock", BaseURL: srv.URL, APIKey: "ak:sk",
+		Metadata: map[string]any{provider.MetadataRegion: "ap-southeast-1"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewClientWithConfig failed: %v", err)
+	}
+	if _, err := client.Chat(context.Background(), &provider.ChatRequest{
+		Model:    "amazon.nova-micro-v1:0",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "hi"}},
+	}); err != nil {
+		t.Fatalf("Chat failed: %v", err)
+	}
+}
+
+func TestNewClientWithConfig_Validation(t *testing.T) {
+	if _, err := NewClientWithConfig(provider.Config{BaseURL: "us-east-1", APIKey: "AKIA123"}, nil); err == nil {
+		t.Error("expected error for bare access key (missing secret key)")
+	}
+	if _, err := NewClientWithConfig(provider.Config{BaseURL: "us-east-1", APIKey: "ak:sk"}, nil); err != nil {
+		t.Errorf("expected valid ak:sk to pass, got %v", err)
+	}
+}
+
 func TestChatStream_TextDeltas(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

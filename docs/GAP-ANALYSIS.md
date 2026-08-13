@@ -161,7 +161,7 @@ Prompt A/B 测试	❌	❌	❌	✅
 3	Provider 模板目录模型过旧 ✅ 已刷新（deepseek-chat/reasoner → deepseek-v4-*，moonshot-v1*/kimi-k2.5 → kimi-k3/k2.6，claude-3-5* → Claude 5/4.5，gemini-1.5/2.0 → 2.5/3.x，qwen-max/plus → qwen3.x，glm-4 → glm-4.6/4.5，mistral-medium → 3.1/3.2）；旧模型保留价格目录并标记 deprecated
 🟡 中优先级
 #	问题
-4	Provider 结构化配置：✅ API 已支持 metadata JSONB 读写（providers.metadata），为 region/api_version/headers 等结构化配置打基础；❌ 适配器构造函数尚未消费 metadata（P1 待做）
+4	Provider 结构化配置（P1）：✅ API 读写 metadata JSONB + 构造函数已消费 metadata（region/api_version/project）并返回 error 提前校验（Bedrock/VertexAI 的 base_url 不再兼作 region，Azure api-version 可配置）；❌ headers 尚未消费、凭证轮换、Web 编辑页
 5	语义缓存生产化：pgvector/Qdrant 后端、TTL 分层、embedding 降级策略
 6	媒体/raw 路径的 Span 属性补全
 🟢 低优先级
@@ -193,6 +193,7 @@ Provider 模板目录	✅ templates.go（20 模板）+ GET /api/v1/providers/tem
 模型目录刷新	✅ 2026-08 当前模型 ID + Deprecated 标记 + 旧模型价格保留
 Provider 缓存失效（P0）	✅ Update/Delete 后即时失效
 Provider metadata 持久化	✅ create/update API 读写 JSONB
+Provider 构造函数重构（P1）	✅ Config 结构化入参 + (Provider, error) 提前校验 + 默认 base_url 收敛到模板目录 + httpClient 注入（DeepSeek/Azure/Bedrock/Qianfan/VertexAI）
 五、综合结论
 BettaGate 在功能广度上已全面超越 TokenHub，在核心能力（路由容灾、安全、可观测性、缓存、Prompt 管理、条件路由）上与 Portkey 基本对等，仍落后于 One-API 的 Provider 数量和 Portkey 的生产成熟度/生态规模。
 

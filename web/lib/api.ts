@@ -34,6 +34,7 @@ export interface Provider {
     | 'vertexai';
   base_url: string;
   status: 'active' | 'disabled' | 'unhealthy';
+  metadata?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
 }
@@ -253,7 +254,7 @@ export const api = {
   // Providers
   getProviders: () => request<{ data: Provider[] }>('/providers').then(r => r.data || []),
   getProviderTemplates: () => request<{ data: ProviderTemplate[] }>('/providers/templates').then(r => r.data || []),
-  createProvider: (p: { organization_id?: string; name: string; type: string; base_url: string; api_key: string }) =>
+  createProvider: (p: { organization_id?: string; name: string; type: string; base_url: string; api_key: string; metadata?: Record<string, unknown> }) =>
     request<Provider>('/providers', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...p }) }),
   deleteProvider: (id: string) => request<{ status: string }>(`/providers/${id}`, { method: 'DELETE' }),
 
