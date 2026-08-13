@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Installed via `make hooks` (git config core.hooksPath .githooks).
+set -euo pipefail
+
+hooks_dir=$(cd "$(dirname "$0")" && pwd)
+exec "$hooks_dir/../scripts/check-gofmt-staged.sh"

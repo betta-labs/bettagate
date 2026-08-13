@@ -14,7 +14,7 @@ GOTEST         ?= $(GO) test -count=1
 GOFLAGS        ?=
 LDFLAGS        ?= -s -w
 
-.PHONY: help run dev build test tidy migrate compose-up compose-down compose-logs docker-up docker-down clean
+.PHONY: help run dev build test tidy fmt fmt-check hooks migrate compose-up compose-down compose-logs docker-up docker-down clean
 
 help:
 	@echo "BettaGate Makefile Commands:"
@@ -23,6 +23,9 @@ help:
 	@echo "  make build        - Compile Go binary to bin/bettagate"
 	@echo "  make test         - Run all backend Go tests"
 	@echo "  make tidy         - Run go mod tidy"
+	@echo "  make fmt          - Format all Go files with gofmt"
+	@echo "  make fmt-check    - Fail if any Go file is not gofmt-formatted (CI check)"
+	@echo "  make hooks        - Install git pre-commit hook (gofmt check on staged files)"
 	@echo "  make migrate      - Run Goose database migrations"
 	@echo "  make compose-up   - Start Postgres + Redis + Gateway via docker-compose"
 	@echo "  make compose-down - Stop docker-compose containers"
@@ -44,6 +47,17 @@ test:
 
 tidy:
 	$(GO) mod tidy
+
+fmt:
+	gofmt -w $(shell find . -name '*.go' -not -path './web/*')
+
+fmt-check:
+	./scripts/check-gofmt.sh
+
+hooks:
+	git config core.hooksPath .githooks
+	chmod +x .githooks/pre-commit scripts/check-gofmt.sh scripts/check-gofmt-staged.sh
+	@echo "Git hooks installed (core.hooksPath=.githooks)"
 
 migrate:
 	@echo "==> migrate up"
