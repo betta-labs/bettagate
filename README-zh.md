@@ -82,11 +82,18 @@
 git clone https://github.com/betta-labs/bettagate.git
 cd bettagate
 
+# 配置环境变量（可选；本地开发默认值开箱即用）
+cp .env.example .env
+
 # 启动 Postgres 16, Redis, 网关核心 (:8080/:8081) 及 Web 控制台 (:3000)
 docker-compose up -d
 ```
 
 打开浏览器访问 `http://localhost:3000` 进入管理控制台。
+
+> ⚠️ **生产环境**：切勿使用开发默认值部署。请设置 `BG_ENV=production` 与强随机且
+> 已备份的 `BG_SECURITY_MASTER_SECRET`（≥ 32 字节）——它用于加密 Provider 凭证
+> 与签发 SSO 会话。详见[配置](#配置)与[安全](#安全)。
 
 ### 2. 本地开发与测试
 
@@ -106,3 +113,63 @@ make run
 - **网关数据面**：`POST http://localhost:8080/v1/chat/completions`, `POST http://localhost:8080/v1/embeddings`, `GET http://localhost:8080/v1/models`
 - **控制管理面**：`http://localhost:8081/api/v1` (Providers, API Keys, Routing Rules, Models, Guardrails, Webhooks, Auth/SSO, Usage)
 - **监控与健康检查**：`GET http://localhost:8081/metrics`, `GET http://localhost:8081/healthz`
+
+---
+
+## 配置
+
+BettaGate 全部通过环境变量配置，无需维护配置文件。复制
+[`.env.example`](.env.example) 为 `.env` 后按需修改；`docker-compose up` 目前仅在
+`docker-compose.yml` 中接线了一小部分开发配置，如需完整配置（或裸机运行）请先
+`set -a && source .env && set +a` 再执行 `make run`。
+
+| 变量 | 用途 | 默认值 |
+|------|------|--------|
+| `BG_ENV` | `development` \| `staging` \| `production` \| `test` | `development` |
+| `BG_GATEWAY_ADDR` / `BG_ADMIN_ADDR` | 数据面 / 控制面监听地址 | `:8080` / `:8081` |
+| `BG_DATABASE_URL` | PostgreSQL 连接串（启动时自动迁移） | 本地开发 DSN |
+| `BG_REDIS_ADDR` | Redis（分布式限流、熔断、缓存状态） | `redis://localhost:6379` |
+| `BG_SECURITY_MASTER_SECRET` | 凭证 AES-256 加密 + SSO JWT 签名（**生产必填**，≥ 32 字节） | 仅开发默认值 |
+| `BG_ADMIN_TOKEN` | 控制面 API 自动化 Bearer Token | 空（开发模式绕过） |
+| `BG_LOG_LEVEL` / `BG_LOG_DEV` | 日志级别与控制台/JSON 输出 | `info` / `true` |
+| `BG_OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry OTLP/HTTP 端点 | 空（仅日志透传） |
+| `BG_CACHE_ENABLED` / `BG_CACHE_TTL` / `BG_CACHE_SIMILARITY_THRESHOLD` | 精确/语义响应缓存 | 关闭 |
+| `BG_CACHE_EMBEDDING_*` | 语义缓存所需的 Embedding 端点 | 空（语义缓存关闭） |
+| `BG_RETENTION_DAYS` | 定期清理 N 天前的 usage/审计事件（GDPR） | `0`（关闭） |
+| `BG_SSO_*` | GitHub / Google / OIDC SSO 凭证与域名白名单 | 空（SSO 关闭） |
+| `BG_WEB_URL` | Web 控制台地址（SSO 回调跳转） | `http://localhost:3000` |
+
+## 安全
+
+- **静态凭证加密**：Provider API Key 使用 `BG_SECURITY_MASTER_SECRET` 做
+  AES-256-GCM 加密；原始密钥绝不进入日志、Trace 或 API 响应，UI 仅显示掩码。
+- **网关 API Key**：以 SHA-256 哈希存储，支持过期时间与 Key/App/Org 三级配额。
+- **日志不落敏感数据**：默认不记录完整 prompt/响应与密钥；流式与非流式路径均做
+  PII 脱敏与字段保真。
+- **漏洞上报**：发现安全漏洞请私信报告，**不要**在公开 issue 里贴利用细节。
+- **能力诚实**：故障转移只发生在同模型目标之间，绝不静默降级高端模型。
+
+## 参与贡献
+
+欢迎提交 PR。架构与边界见 [`AGENTS.md`](AGENTS.md) 与
+[`docs/architecture.md`](docs/architecture.md)，提交前请先阅读。
+
+- **设计原则**：垂直切片优先于横向抽象、能力神圣的路由、显式配置、默认安全。
+- **测试**：纯逻辑用表驱动单测；每个 Provider 适配器都有契约测试；`make test`
+  必须保持全绿。
+- **文档**：行为变更时同步更新 `README`、`README-zh`、`docs/domain-model.md`
+  与差距分析（`docs/GAP-ANALYSIS.md`）。
+
+## 路线图
+
+BettaGate 的北极星是*企业 AI 的控制层*，但 v0.1 保持克制：**先把网关做到极致**，
+用真实使用数据驱动演进。与 One-API / Portkey / TokenHub 的详细差距分析见
+[`docs/GAP-ANALYSIS.md`](docs/GAP-ANALYSIS.md)。近期优先级：
+
+- 语义缓存生产化（pgvector/Qdrant 后端、TTL 分层）
+- Provider 结构化配置（metadata 驱动的 region / api_version / headers）
+- 完整请求级审计留存（opt-in、PII 脱敏）
+- Prompt A/B 测试与外部 Guardrail 接入（Lakera / Presidio）
+- SAML/SCIM 与合规工件（SOC 2 / GDPR）
+
+完整 PRD 见 [`docs/PRD.md`](docs/PRD.md)。

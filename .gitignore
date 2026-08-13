@@ -16,6 +16,7 @@ web/out/
 web/build/
 web/.vercel/
 web/next-env.d.ts
+web/*.tsbuildinfo
 
 # Go Dependencies & Workspaces
 vendor/
@@ -37,6 +38,7 @@ go.work.sum
 .Trashes
 ehthumbs.db
 Thumbs.db
+.ropeproject/
 .idea/
 .vscode/
 *.swp

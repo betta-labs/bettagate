@@ -83,11 +83,19 @@ Client Request
 git clone https://github.com/betta-labs/bettagate.git
 cd bettagate
 
+# Configure environment (optional; sensible local-dev defaults exist)
+cp .env.example .env
+
 # Start Postgres 16, Redis, BettaGate Gateway (:8080/:8081), and Web Console (:3000)
 docker-compose up -d
 ```
 
 Access the Web Console at `http://localhost:3000`.
+
+> ⚠️ **Production**: never deploy with the development defaults. Set
+> `BG_ENV=production` and a strong, backed-up `BG_SECURITY_MASTER_SECRET`
+> (≥ 32 bytes) — it encrypts provider credentials at rest and signs SSO
+> sessions. See [Configuration](#configuration) and [Security](#security).
 
 ### 2. Run Locally with Makefile
 
@@ -126,3 +134,73 @@ print(response.choices[0].message.content)
 - **Data Plane**: `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/messages` (+ `/count_tokens`), `/v1/responses`, `GET /v1/models`
 - **Control Plane**: `http://localhost:8081/api/v1` (Providers, API Keys, Routing Rules, Models, Guardrails, Webhooks, Auth/SSO, Usage)
 - **Metrics & Health**: `GET http://localhost:8081/metrics`, `GET http://localhost:8081/healthz`
+
+---
+
+## Configuration
+
+BettaGate is configured exclusively through environment variables — no config
+file to maintain. Copy [`.env.example`](.env.example) to `.env` and adjust.
+`docker-compose up` currently wires a small development subset directly in
+`docker-compose.yml`; for full configuration (or bare-metal runs) load `.env`
+into your shell with `set -a && source .env && set +a` before `make run`.
+
+| Variable | Purpose | Default |
+|----------|---------|---------|
+| `BG_ENV` | `development` \| `staging` \| `production` \| `test` | `development` |
+| `BG_GATEWAY_ADDR` / `BG_ADMIN_ADDR` | Data plane / control plane listen addresses | `:8080` / `:8081` |
+| `BG_DATABASE_URL` | PostgreSQL connection (auto-migrated at startup) | local dev DSN |
+| `BG_REDIS_ADDR` | Redis for distributed rate limit, circuit & cache state | `redis://localhost:6379` |
+| `BG_SECURITY_MASTER_SECRET` | AES-256 credential encryption + SSO JWT signing (**required in prod**, ≥ 32 bytes) | dev-only default |
+| `BG_ADMIN_TOKEN` | Bearer token for control-plane API automation | empty (dev bypass) |
+| `BG_LOG_LEVEL` / `BG_LOG_DEV` | Log level and console vs JSON output | `info` / `true` |
+| `BG_OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry OTLP/HTTP endpoint | empty (log-only tracing) |
+| `BG_CACHE_ENABLED` / `BG_CACHE_TTL` / `BG_CACHE_SIMILARITY_THRESHOLD` | Exact/semantic response cache | off |
+| `BG_CACHE_EMBEDDING_*` | Embedding endpoint for semantic cache | empty (semantic off) |
+| `BG_RETENTION_DAYS` | Prune usage/audit events older than N days (GDPR) | `0` (disabled) |
+| `BG_SSO_*` | GitHub / Google / OIDC SSO credentials and domain allow-list | empty (SSO off) |
+| `BG_WEB_URL` | Web console origin for SSO redirects | `http://localhost:3000` |
+
+## Security
+
+- **Credentials at rest**: provider API keys are encrypted with AES-256-GCM
+  using `BG_SECURITY_MASTER_SECRET`; raw keys never appear in logs, traces or
+  API responses, and the UI only ever shows masked values.
+- **API keys**: gateway keys are stored as SHA-256 hashes with optional expiry
+  and per-key/app/org budget quotas.
+- **Secrets in logs**: full prompts, responses and credentials are not logged
+  by default; PII anonymization and redaction are applied on both streaming and
+  non-streaming paths.
+- **Reporting**: if you find a vulnerability, report it privately (see
+  Contributing) — do **not** open a public issue with exploit details.
+- **Capability honesty**: failover only happens between same-model targets;
+  BettaGate never silently downgrades a premium model.
+
+## Contributing
+
+Contributions are welcome. The architecture and boundaries are documented in
+[`AGENTS.md`](AGENTS.md) and [`docs/architecture.md`](docs/architecture.md) —
+please read them before opening a PR.
+
+- **Design principles**: vertical slices over horizontal abstraction,
+  capability-sacred routing, explicit configuration, security by default.
+- **Tests**: table-driven unit tests for pure logic, contract tests for every
+  provider adapter, and the existing integration/E2E suites must stay green
+  (`make test`).
+- **Documentation**: keep `README`, `README-zh`, `docs/domain-model.md` and
+  the gap analysis (`docs/GAP-ANALYSIS.md`) accurate when behavior changes.
+
+## Roadmap
+
+BettaGate's north star is *the control layer for enterprise AI*, but v0.1 stays
+disciplined: **an excellent gateway first**, driven by real usage data. The
+detailed, maintained gap analysis against One-API / Portkey / TokenHub lives in
+[`docs/GAP-ANALYSIS.md`](docs/GAP-ANALYSIS.md). Near-term priorities:
+
+- Production hardening of the semantic cache (pgvector/Qdrant backends, TTL layering)
+- Structured provider configuration (metadata-driven region / api_version / headers)
+- Full request-level audit retention (opt-in, PII-masked)
+- Prompt A/B testing and external guardrail integrations (Lakera / Presidio)
+- SAML/SCIM and compliance artifacts (SOC 2 / GDPR)
+
+The full PRD is in [`docs/PRD.md`](docs/PRD.md).
