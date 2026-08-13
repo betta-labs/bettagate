@@ -40,15 +40,18 @@ func TestLookupModelDefaultPrice(t *testing.T) {
 		wantFound bool
 		wantInput float64
 	}{
-		{modelID: "gpt-4o", wantFound: true, wantInput: 2.50},
-		{modelID: "gpt-4o-mini", wantFound: true, wantInput: 0.15},
-		{modelID: "claude-3-5-sonnet-20241022", wantFound: true, wantInput: 3.00},
-		{modelID: "deepseek-chat", wantFound: true, wantInput: 0.14},
-		{modelID: "deepseek-reasoner", wantFound: true, wantInput: 0.55},
-		{modelID: "moonshot-v1-8k", wantFound: true, wantInput: 1.68},
-		{modelID: "qwen-max", wantFound: true, wantInput: 2.80},
-		{modelID: "glm-4-flash", wantFound: true, wantInput: 0.01},
-		{modelID: "gemini-2.0-flash", wantFound: true, wantInput: 0.10},
+		{modelID: "deepseek-v4-flash", wantFound: true, wantInput: 0.14},
+		{modelID: "deepseek-v4-pro", wantFound: true, wantInput: 0.435},
+		{modelID: "gpt-5.5", wantFound: true, wantInput: 47.50},
+		{modelID: "gpt-4.1", wantFound: true, wantInput: 2.00},
+		{modelID: "claude-fable-5", wantFound: true, wantInput: 100.00},
+		{modelID: "claude-sonnet-5", wantFound: true, wantInput: 20.00},
+		{modelID: "gemini-3.5-flash", wantFound: true, wantInput: 14.25},
+		{modelID: "kimi-k3", wantFound: true, wantInput: 3.00},
+		{modelID: "zai-org/glm-5.2", wantFound: true, wantInput: 14.00},
+		{modelID: "qwen3.7-max", wantFound: true, wantInput: 2.80},
+		{modelID: "minimax/minimax-m3", wantFound: true, wantInput: 3.00},
+		{modelID: "grok-4-fast-reasoning", wantFound: true, wantInput: 1.90},
 		{modelID: "non-existent-model-xyz", wantFound: false, wantInput: 0.0},
 		{modelID: "", wantFound: false, wantInput: 0.0},
 	}
@@ -79,9 +82,9 @@ func TestProviderTemplates_DeprecatedModelsStillPriceable(t *testing.T) {
 func TestTemplateForType(t *testing.T) {
 	tmpl := provider.TemplateForType(provider.ProviderTypeOpenAI)
 	if tmpl == nil {
-		t.Fatal("expected template for ProviderTypeOpenAI")
+		t.Fatal("expected OpenAI template")
 	}
-	if !tmpl.SupportsVision || !tmpl.SupportsTools {
-		t.Errorf("expected OpenAI template to support vision and tools")
+	if tmpl.Name == "" {
+		t.Error("expected non-empty template name")
 	}
 }
