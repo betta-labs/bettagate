@@ -160,20 +160,6 @@ BettaGate 全部通过环境变量配置，无需维护配置文件。复制
 - **文档**：行为变更时同步更新 `README`、`README-zh`、`docs/domain-model.md`
   与差距分析（`docs/GAP-ANALYSIS.md`）。
 
-## 路线图
-
-BettaGate 的北极星是*企业 AI 的控制层*，但 v0.1 保持克制：**先把网关做到极致**，
-用真实使用数据驱动演进。与 One-API / Portkey / TokenHub 的详细差距分析见
-[`docs/GAP-ANALYSIS.md`](docs/GAP-ANALYSIS.md)。近期优先级：
-
-- 语义缓存生产化（pgvector/Qdrant 后端、TTL 分层）
-- Provider 结构化配置（metadata 驱动的 region / api_version / headers）
-- 完整请求级审计留存（opt-in、PII 脱敏）
-- Prompt A/B 测试与外部 Guardrail 接入（Lakera / Presidio）
-- SAML/SCIM 与合规工件（SOC 2 / GDPR）
-
-完整 PRD 见 [`docs/PRD.md`](docs/PRD.md)。
-
 ## 许可证
 
 BettaGate 采用 [Apache License 2.0](LICENSE) 开源。

@@ -190,21 +190,6 @@ please read them before opening a PR.
 - **Documentation**: keep `README`, `README-zh`, `docs/domain-model.md` and
   the gap analysis (`docs/GAP-ANALYSIS.md`) accurate when behavior changes.
 
-## Roadmap
-
-BettaGate's north star is *the control layer for enterprise AI*, but v0.1 stays
-disciplined: **an excellent gateway first**, driven by real usage data. The
-detailed, maintained gap analysis against One-API / Portkey / TokenHub lives in
-[`docs/GAP-ANALYSIS.md`](docs/GAP-ANALYSIS.md). Near-term priorities:
-
-- Production hardening of the semantic cache (pgvector/Qdrant backends, TTL layering)
-- Structured provider configuration (metadata-driven region / api_version / headers)
-- Full request-level audit retention (opt-in, PII-masked)
-- Prompt A/B testing and external guardrail integrations (Lakera / Presidio)
-- SAML/SCIM and compliance artifacts (SOC 2 / GDPR)
-
-The full PRD is in [`docs/PRD.md`](docs/PRD.md).
-
 ## License
 
 BettaGate is licensed under the [Apache License 2.0](LICENSE).
