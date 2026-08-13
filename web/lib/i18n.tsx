@@ -5,6 +5,11 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 export type Lang = 'en' | 'zh';
 
 const en = {
+  // Nav Sections
+  'nav.section.workspace': 'Workspace',
+  'nav.section.resources': 'Resources & Routing',
+  'nav.section.governance': 'Governance & Audit',
+  'nav.section.system': 'System & Admin',
   // Nav
   'nav.overview': 'Overview',
   'nav.organizations': 'Organizations',
@@ -18,7 +23,16 @@ const en = {
   'nav.budgets': 'Budgets',
   'nav.prompts': 'Prompts',
   'nav.projects': 'Projects',
-  'nav.usage': 'Usage & Logs',
+  'nav.usage': 'Usage & Audit',
+  // Onboarding
+  'overview.onboarding.title': 'Quickstart Onboarding Guide',
+  'overview.onboarding.subtitle': 'Follow these 3 steps to configure and start proxying LLM requests',
+  'overview.onboarding.step1Title': '1. Configure Provider',
+  'overview.onboarding.step1Desc': 'Add OpenAI, Anthropic, Gemini, or custom OpenAI-compatible provider credentials.',
+  'overview.onboarding.step2Title': '2. Create API Key',
+  'overview.onboarding.step2Desc': 'Generate a BettaGate API key with RPM/TPM and monthly budget quotas.',
+  'overview.onboarding.step3Title': '3. Proxy Requests',
+  'overview.onboarding.step3Desc': 'Point your OpenAI SDK base_url to http://localhost:8080/v1 and start sending requests.',
   // Common
   'common.save': 'Save',
   'common.create': 'Create',
@@ -108,20 +122,34 @@ const en = {
 };
 
 const zh: Record<string, string> = {
+  // Nav Sections
+  'nav.section.workspace': '工作空间',
+  'nav.section.resources': '资源与路由',
+  'nav.section.governance': '治理与审计',
+  'nav.section.system': '系统管理',
   // Nav
   'nav.overview': '总览',
-  'nav.organizations': '组织',
+  'nav.organizations': '机构',
   'nav.applications': '应用',
-  'nav.providers': 'Provider',
+  'nav.providers': 'AI 厂商 (Provider)',
   'nav.apiKeys': 'API 密钥',
   'nav.routing': '路由规则',
-  'nav.models': '模型',
+  'nav.models': '模型目录',
   'nav.guardrails': '安全护栏',
-  'nav.webhooks': 'Webhook',
+  'nav.webhooks': 'Webhooks 告警',
   'nav.budgets': '预算',
   'nav.prompts': '提示词模板',
   'nav.projects': '项目',
-  'nav.usage': '用量与日志',
+  'nav.usage': '用量与审计',
+  // Onboarding
+  'overview.onboarding.title': '新手快速上手指引',
+  'overview.onboarding.subtitle': '只需 3 步，轻松完成 AI 厂商配置与网关代理调用',
+  'overview.onboarding.step1Title': '1. 配置 AI 厂商',
+  'overview.onboarding.step1Desc': '添加 OpenAI, Anthropic, Gemini 或任意 OpenAI 兼容厂商凭证。',
+  'overview.onboarding.step2Title': '2. 创建网关 API Key',
+  'overview.onboarding.step2Desc': '生成带有并发限流与月度预算阻断防护的 BettaGate 密钥。',
+  'overview.onboarding.step3Title': '3. 开始代理请求',
+  'overview.onboarding.step3Desc': '将 OpenAI SDK base_url 改为 http://localhost:8080/v1 即可使用。',
   // Common
   'common.save': '保存',
   'common.create': '创建',

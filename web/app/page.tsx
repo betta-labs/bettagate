@@ -47,7 +47,7 @@ export default function OverviewPage() {
   return (
     <div>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
         <div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: 700, letterSpacing: '-0.02em' }}>{t('overview.title')}</h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
@@ -58,6 +58,46 @@ export default function OverviewPage() {
           <RefreshCw style={{ width: '14px', height: '14px', animation: loading ? 'spin 1s linear infinite' : 'none' }} />
           {t('common.refresh')}
         </button>
+      </div>
+
+      {/* Quickstart Onboarding Guide Banner */}
+      <div className="card glass" style={{ marginBottom: '2rem', padding: '1.25rem', borderLeft: '4px solid var(--accent)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
+          <div>
+            <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-main)' }}>{t('overview.onboarding.title')}</h3>
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.15rem' }}>{t('overview.onboarding.subtitle')}</p>
+          </div>
+          <span className="badge badge-active" style={{ fontSize: '0.7rem' }}>v0.1 Production Ready</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.85rem' }}>
+          <a href="/providers" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <div className="glass" style={{ padding: '0.85rem', borderRadius: '10px', transition: 'all 0.2s ease', cursor: 'pointer', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+                <Server style={{ width: '16px', height: '16px', color: '#3b82f6' }} />
+                <h4 style={{ fontSize: '0.85rem', fontWeight: 600 }}>{t('overview.onboarding.step1Title')}</h4>
+              </div>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', lineHeight: 1.35 }}>{t('overview.onboarding.step1Desc')}</p>
+            </div>
+          </a>
+          <a href="/api-keys" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <div className="glass" style={{ padding: '0.85rem', borderRadius: '10px', transition: 'all 0.2s ease', cursor: 'pointer', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+                <KeyRound style={{ width: '16px', height: '16px', color: '#8b5cf6' }} />
+                <h4 style={{ fontSize: '0.85rem', fontWeight: 600 }}>{t('overview.onboarding.step2Title')}</h4>
+              </div>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', lineHeight: 1.35 }}>{t('overview.onboarding.step2Desc')}</p>
+            </div>
+          </a>
+          <a href="/usage" style={{ textDecoration: 'none', color: 'inherit' }}>
+            <div className="glass" style={{ padding: '0.85rem', borderRadius: '10px', transition: 'all 0.2s ease', cursor: 'pointer', border: '1px solid var(--border)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+                <Zap style={{ width: '16px', height: '16px', color: '#10b981' }} />
+                <h4 style={{ fontSize: '0.85rem', fontWeight: 600 }}>{t('overview.onboarding.step3Title')}</h4>
+              </div>
+              <p style={{ fontSize: '0.75rem', color: 'var(--text-dim)', lineHeight: 1.35 }}>{t('overview.onboarding.step3Desc')}</p>
+            </div>
+          </a>
+        </div>
       </div>
 
       {/* Metric Cards Grid */}

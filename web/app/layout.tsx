@@ -25,20 +25,40 @@ import {
 import { api, User as UserType } from '../lib/api';
 import { I18nProvider, LanguageSwitcher, useI18n } from '../lib/i18n';
 
-const navItems = [
-  { nameKey: 'nav.overview', href: '/', icon: LayoutDashboard },
-  { nameKey: 'nav.organizations', href: '/organizations', icon: Building2 },
-  { nameKey: 'nav.applications', href: '/applications', icon: LayoutGrid },
-  { nameKey: 'nav.providers', href: '/providers', icon: Server },
-  { nameKey: 'nav.apiKeys', href: '/api-keys', icon: KeyRound },
-  { nameKey: 'nav.routing', href: '/routing', icon: GitFork },
-  { nameKey: 'nav.models', href: '/models', icon: Boxes },
-  { nameKey: 'nav.guardrails', href: '/guardrails', icon: ShieldAlert },
-  { nameKey: 'nav.webhooks', href: '/webhooks', icon: Bell },
-  { nameKey: 'nav.budgets', href: '/budgets', icon: Wallet },
-  { nameKey: 'nav.prompts', href: '/prompts', icon: FileText },
-  { nameKey: 'nav.projects', href: '/projects', icon: FolderKanban },
-  { nameKey: 'nav.usage', href: '/usage', icon: BarChart3 },
+const navSections = [
+  {
+    titleKey: 'nav.section.workspace',
+    items: [
+      { nameKey: 'nav.overview', href: '/', icon: LayoutDashboard },
+      { nameKey: 'nav.applications', href: '/applications', icon: LayoutGrid },
+      { nameKey: 'nav.projects', href: '/projects', icon: FolderKanban },
+    ],
+  },
+  {
+    titleKey: 'nav.section.resources',
+    items: [
+      { nameKey: 'nav.providers', href: '/providers', icon: Server },
+      { nameKey: 'nav.models', href: '/models', icon: Boxes },
+      { nameKey: 'nav.routing', href: '/routing', icon: GitFork },
+    ],
+  },
+  {
+    titleKey: 'nav.section.governance',
+    items: [
+      { nameKey: 'nav.apiKeys', href: '/api-keys', icon: KeyRound },
+      { nameKey: 'nav.budgets', href: '/budgets', icon: Wallet },
+      { nameKey: 'nav.guardrails', href: '/guardrails', icon: ShieldAlert },
+      { nameKey: 'nav.webhooks', href: '/webhooks', icon: Bell },
+      { nameKey: 'nav.prompts', href: '/prompts', icon: FileText },
+      { nameKey: 'nav.usage', href: '/usage', icon: BarChart3 },
+    ],
+  },
+  {
+    titleKey: 'nav.section.system',
+    items: [
+      { nameKey: 'nav.organizations', href: '/organizations', icon: Building2 },
+    ],
+  },
 ];
 
 function Shell({ children }: { children: React.ReactNode }) {
@@ -103,33 +123,42 @@ function Shell({ children }: { children: React.ReactNode }) {
               </div>
             </div>
 
-            {/* Nav Menu */}
-            <nav style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '1.5rem', flex: 1 }}>
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.75rem',
-                      padding: '0.65rem 0.85rem',
-                      borderRadius: '8px',
-                      color: 'var(--text-muted)',
-                      textDecoration: 'none',
-                      fontSize: '0.875rem',
-                      fontWeight: 500,
-                      transition: 'all 0.15s ease',
-                    }}
-                    className="nav-link"
-                  >
-                    <Icon style={{ width: '18px', height: '18px' }} />
-                    {t(item.nameKey)}
-                  </Link>
-                );
-              })}
+            {/* Nav Menu Grouped */}
+            <nav style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem', marginTop: '1.25rem', flex: 1, overflowY: 'auto' }}>
+              {navSections.map((sec) => (
+                <div key={sec.titleKey}>
+                  <p style={{ fontSize: '0.65rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-dim)', padding: '0 0.85rem 0.35rem 0.85rem' }}>
+                    {t(sec.titleKey)}
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                    {sec.items.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.75rem',
+                            padding: '0.55rem 0.85rem',
+                            borderRadius: '8px',
+                            color: 'var(--text-muted)',
+                            textDecoration: 'none',
+                            fontSize: '0.85rem',
+                            fontWeight: 500,
+                            transition: 'all 0.15s ease',
+                          }}
+                          className="nav-link"
+                        >
+                          <Icon style={{ width: '16px', height: '16px' }} />
+                          {t(item.nameKey)}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </nav>
 
             {/* SSO User Profile Card */}
