@@ -61,6 +61,28 @@ export BG_SSO_OIDC_CLIENT_SECRET=...
 - Control-plane mutations (create/update/delete of providers, keys, routing
   rules, budgets, members, ...) are recorded in `admin_events` and readable by
   platform admins via `GET /api/v1/audit/events`.
+- Routing rule changes are broadcast to all replicas via PostgreSQL
+  LISTEN/NOTIFY (`bettagate_routing_changed`), so rule edits apply immediately
+  without restarts.
+
+## Media Endpoints
+
+OpenAI-compatible media endpoints are proxied through the same gateway
+pipeline (auth, routing, same-model failover, usage events):
+
+- `POST /v1/images/generations` (DALL-E style image generation)
+- `POST /v1/audio/speech` (TTS, returns audio bytes)
+- `POST /v1/audio/transcriptions` (multipart `file` + `model` fields)
+
+## Native Protocol Endpoints
+
+Schemas are proxied transparently (no translation), only the model alias is
+replaced with the resolved upstream id:
+
+- `POST /v1/messages` and `POST /v1/messages/count_tokens` (Anthropic Messages API)
+- `POST /v1/responses` (OpenAI Responses API)
+
+Streaming responses are copied through as-is.
 
 ## Semantic Cache
 

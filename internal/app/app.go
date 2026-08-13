@@ -307,6 +307,9 @@ func New(cfg *config.Config) (*App, error) {
 		}
 	}
 
+	// Multi-instance routing hot-reload (PG LISTEN/NOTIFY).
+	startRoutingWatcher(context.Background(), dbPool, routingRepo, resolver, log)
+
 	// --- Start Async Usage Event Consumer Worker ---
 	go func() {
 		for ev := range usageChan {
@@ -462,6 +465,8 @@ func New(cfg *config.Config) (*App, error) {
 		Pipeline: dataPipeline,
 		Log:      log,
 	}
+	mediaHandler := &gwHandler.MediaHandler{Pipeline: dataPipeline}
+	rawHandler := &gwHandler.RawHandler{Pipeline: dataPipeline}
 	dataRouter.Get("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"service":"BettaGate Enterprise AI Gateway Data Plane","status":"ok","version":"0.1.0"}`))
@@ -472,6 +477,12 @@ func New(cfg *config.Config) (*App, error) {
 	})
 	dataRouter.Post("/v1/chat/completions", chatHandler.ChatCompletions)
 	dataRouter.Post("/v1/embeddings", chatHandler.Embeddings)
+	dataRouter.Post("/v1/images/generations", mediaHandler.ImageGeneration)
+	dataRouter.Post("/v1/audio/speech", mediaHandler.Speech)
+	dataRouter.Post("/v1/audio/transcriptions", mediaHandler.Transcription)
+	dataRouter.Post("/v1/messages", rawHandler.Messages)
+	dataRouter.Post("/v1/messages/count_tokens", rawHandler.CountTokens)
+	dataRouter.Post("/v1/responses", rawHandler.Responses)
 	dataRouter.Get("/v1/models", func(w http.ResponseWriter, r *http.Request) {
 		orgID := gwMiddleware.OrgIDFromContext(r.Context())
 		if orgID == "" {
@@ -653,6 +664,7 @@ func New(cfg *config.Config) (*App, error) {
 
 				r.Get("/usage/summary", usageH.GetSummary)
 				r.Get("/usage/requests", usageH.GetEvents)
+				r.Get("/usage/apps", usageH.GetAppBreakdown)
 
 				r.Get("/budgets", budgetH.Get)
 				r.Put("/budgets", budgetH.Upsert)

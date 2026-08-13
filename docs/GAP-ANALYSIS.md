@@ -38,6 +38,12 @@
 | SSO 兑现 | ✅ | 真实 Google OAuth2 / 通用 OIDC（discovery + userinfo + **id_token RS256/ES256 验签**），`BG_SSO_GOOGLE_CLIENT_ID/SECRET`、`BG_SSO_OIDC_DISCOVERY_URL/CLIENT_ID/SECRET`；mock 保留用于开发 |
 | Key/App 级配额 | ✅ | `api_keys`/`applications` 新增 `monthly_budget_usd`（迁移 000008）；配额中间件按 **Key → App → Org** 三级检查（任一超限 429，软阈值带 `X-Budget-Warning`）；`PUT /api-keys/{id}` 可改预算，Web 表单已支持 |
 | 管理面审计 | ✅ | `admin_events` 表（迁移 000009）+ 审计中间件记录控制面变更（谁/何时/改了什么）+ `GET /api/v1/audit/events`（仅平台管理员） |
+| Provider 扩充与类型保真 | ✅ | 新增 Mistral/Cohere/Ollama/Yi/Baichuan/Hunyuan（OpenAI 兼容注册，迁移 000010 放宽 CHECK）；`NewTypedClient` 让兼容族实例正确上报注册类型（此前全部报 openai）；Web 预设同步 |
+| Org/App 页面与按 App 用量 | ✅ | 新增 Organizations/Applications Web 页面；`GET /api/v1/usage/apps` 返回按应用聚合的请求/token/成本；Usage 页新增 Cost by Application 视图 |
+| CI/CD | ✅ | `.github/workflows/ci.yml`（vet+test+gofmt）、`docker.yml`（ghcr 镜像）、`e2e.yml`（compose 起栈 + 健康检查 + 测试） |
+| 多实例路由热更新 | ✅ | `routing_rules` 表 INSERT/UPDATE/DELETE 触发 PG NOTIFY（迁移 000011）+ `startRoutingWatcher` LISTEN 订阅并热重载/失效内存路由；handler 与 watcher 共用 `BuildRouteTargets` |
+| 媒体端点 | ✅ | `/v1/images/generations`、`/v1/audio/speech`、`/v1/audio/transcriptions`：可选 `ImageProvider`/`AudioProvider` 接口 + OpenAI 适配器（multipart 转写）+ 管线同模型故障转移与 usage 事件 |
+| 原生协议端点 | ✅ | `/v1/messages`、`/v1/messages/count_tokens`（Anthropic）、`/v1/responses`（OpenAI）原生透传：可选 `RawMessagesProvider`/`RawResponsesProvider`，模型别名注入上游 id，SSE 流透传，走同模型故障转移与 usage 事件 |
 
 ---
 

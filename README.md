@@ -60,7 +60,7 @@ Client Request
 | Capability | Detail |
 |------------|--------|
 | **OpenAI Compatibility** | Full `/v1/chat/completions` (streaming SSE + non-streaming), `/v1/embeddings` (RAG vectors), and `/v1/models` support |
-| **Provider Adapters** | Native OpenAI (tool calls + vision), Anthropic Messages API (tool use + vision + streaming tool events), Google Gemini (function calling + vision), DeepSeek, and OpenAI-Compatible upstreams; plus Azure OpenAI, AWS Bedrock (SigV4 + ConverseStream SSE), Qwen, Zhipu, Kimi, Qianfan, Bailian, Volcengine |
+| **Provider Adapters** | Native OpenAI (tool calls + vision), Anthropic Messages API (tool use + vision + streaming tool events), Google Gemini (function calling + vision), DeepSeek, and OpenAI-Compatible upstreams; plus Azure OpenAI, AWS Bedrock (SigV4 + ConverseStream SSE), Qwen, Zhipu, Kimi, Qianfan, Bailian, Volcengine, Mistral, Cohere, Ollama, Yi, Baichuan, Hunyuan |
 | **Same-Model Failover** | Automatic rotation across provider targets for identical models; zero silent model degradation |
 | **Conditional Routing & Canary** | Target-level conditions matched against `X-BettaGate-*` request headers (tier/canary/etc.), plus `weighted` / `round_robin` / `canary` strategies for gradual traffic splits |
 | **Distributed Rate Limiting & Circuit State** | Redis-backed sliding window RPM limiter and shared 3-state circuit state across replicas, with graceful in-memory fallback and health probing |
@@ -122,6 +122,6 @@ print(response.choices[0].message.content)
 ## API Specification
 
 - **OpenAPI 3.0 Spec**: Available at [`pkg/api/openapi/openapi.yaml`](pkg/api/openapi/openapi.yaml)
-- **Data Plane**: `POST http://localhost:8080/v1/chat/completions`, `POST http://localhost:8080/v1/embeddings`, `GET http://localhost:8080/v1/models`
+- **Data Plane**: `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/images/generations`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/messages` (+ `/count_tokens`), `/v1/responses`, `GET /v1/models`
 - **Control Plane**: `http://localhost:8081/api/v1` (Providers, API Keys, Routing Rules, Models, Guardrails, Webhooks, Auth/SSO, Usage)
 - **Metrics & Health**: `GET http://localhost:8081/metrics`, `GET http://localhost:8081/healthz`
