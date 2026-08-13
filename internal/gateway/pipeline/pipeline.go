@@ -347,12 +347,12 @@ func (p *DataPipeline) lookupProvider(providerID string, model string) (provider
 	}
 	if p.healthStore != nil && p.healthStore.IsProviderHealthDown(providerID) {
 		p.metrics.RecordRequest(providerID, model, "503", "provider_unhealthy")
-		return nil, normalize.ErrNoHealthyUpstream
+		return nil, normalize.ErrNoHealthyUpstream.WithCause(fmt.Errorf("provider %q health status is unhealthy/down", providerID))
 	}
 	prov, err := p.providerLookup(providerID)
 	if err != nil || prov == nil {
 		p.metrics.RecordRequest(providerID, model, "502", "provider_not_found")
-		return nil, normalize.ErrNoHealthyUpstream
+		return nil, normalize.ErrNoHealthyUpstream.WithCause(fmt.Errorf("provider %q not found in database: %v", providerID, err))
 	}
 	return prov, nil
 }
