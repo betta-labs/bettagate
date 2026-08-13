@@ -195,3 +195,20 @@ func TestTargetMatches_CommaORAndCaseInsensitive(t *testing.T) {
 		t.Error("missing region must not match")
 	}
 }
+
+func TestBuildRouteTargets(t *testing.T) {
+	targets := []domainRouting.Target{
+		{ProviderID: "p1", ModelID: "m1", Priority: 1, Weight: 90},
+		{ProviderID: "p2", ModelID: "m1", Priority: 2, Weight: 10, Conditions: map[string]string{"tier": "gold"}},
+	}
+	got := BuildRouteTargets(targets)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 targets, got %d", len(got))
+	}
+	if got[0].ProviderID != "p1" || got[0].UpstreamModel != "m1" || got[0].Weight != 90 {
+		t.Errorf("target 0 mismatch: %+v", got[0])
+	}
+	if got[1].Conditions["tier"] != "gold" {
+		t.Errorf("conditions not preserved: %+v", got[1])
+	}
+}

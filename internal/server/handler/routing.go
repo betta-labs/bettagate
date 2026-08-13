@@ -72,17 +72,7 @@ func (h *RoutingHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 	// Hot reload rule in memory resolver
 	if h.resolver != nil {
-		routeTargets := make([]routing.RouteTarget, len(req.Targets))
-		for i, t := range req.Targets {
-			routeTargets[i] = routing.RouteTarget{
-				ProviderID:    t.ProviderID,
-				ModelID:       t.ModelID,
-				UpstreamModel: t.ModelID,
-				Priority:      t.Priority,
-				Weight:        t.Weight,
-				Conditions:    t.Conditions,
-			}
-		}
+		routeTargets := routing.BuildRouteTargets(req.Targets)
 		h.resolver.RegisterRule(rule, routeTargets)
 	}
 
@@ -224,17 +214,7 @@ func (h *RoutingHandler) Update(w http.ResponseWriter, r *http.Request) {
 	// Hot reload: remove the previous in-memory route, then register the new one.
 	if h.resolver != nil {
 		h.resolver.UnregisterRule(existing.OrgID, existing.MatchModel)
-		routeTargets := make([]routing.RouteTarget, len(req.Targets))
-		for i, t := range req.Targets {
-			routeTargets[i] = routing.RouteTarget{
-				ProviderID:    t.ProviderID,
-				ModelID:       t.ModelID,
-				UpstreamModel: t.ModelID,
-				Priority:      t.Priority,
-				Weight:        t.Weight,
-				Conditions:    t.Conditions,
-			}
-		}
+		routeTargets := routing.BuildRouteTargets(req.Targets)
 		h.resolver.RegisterRule(rule, routeTargets)
 	}
 

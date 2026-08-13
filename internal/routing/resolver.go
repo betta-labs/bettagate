@@ -80,6 +80,23 @@ type ResolvedRoute struct {
 	Targets    []RouteTarget    `json:"targets"`
 }
 
+// BuildRouteTargets converts domain routing targets into resolver targets,
+// preserving conditions for conditional routing / canary.
+func BuildRouteTargets(targets []routing.Target) []RouteTarget {
+	out := make([]RouteTarget, 0, len(targets))
+	for _, t := range targets {
+		out = append(out, RouteTarget{
+			ProviderID:    t.ProviderID,
+			ModelID:       t.ModelID,
+			UpstreamModel: t.ModelID,
+			Priority:      t.Priority,
+			Weight:        t.Weight,
+			Conditions:    t.Conditions,
+		})
+	}
+	return out
+}
+
 func (r *ResolvedRoute) PrimaryTarget() (*RouteTarget, error) {
 	if len(r.Targets) == 0 {
 		return nil, normalize.ErrNoHealthyUpstream
