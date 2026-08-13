@@ -153,10 +153,11 @@ CREATE TABLE IF NOT EXISTS provider_credentials (
     status            TEXT        NOT NULL DEFAULT 'active'
                         CHECK (status IN ('active', 'disabled')),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT provider_credentials_provider_id_key UNIQUE (provider_id)
 );
 
-CREATE INDEX IF NOT EXISTS provider_credentials_provider_id_idx ON provider_credentials (provider_id);
+CREATE UNIQUE INDEX IF NOT EXISTS provider_credentials_provider_id_key ON provider_credentials (provider_id);
 
 -- ---------------------------------------------------------------------------
 -- 9. models (registry)

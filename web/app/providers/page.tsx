@@ -12,6 +12,7 @@ import {
     CheckCircle2,
     AlertTriangle,
     X,
+    Pencil,
 } from "lucide-react";
 
 export default function ProvidersPage() {
@@ -21,12 +22,14 @@ export default function ProvidersPage() {
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState("all");
     const [showModal, setShowModal] = useState(false);
+    const [editingProvider, setEditingProvider] = useState<Provider | null>(null);
 
     // Form State
     const [name, setName] = useState("");
     const [type, setType] = useState("openai");
     const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
     const [apiKey, setApiKey] = useState("");
+    const [status, setStatus] = useState("active");
     const [metadataText, setMetadataText] = useState("");
     const [error, setError] = useState("");
     const [submitting, setSubmitting] = useState(false);
@@ -97,10 +100,34 @@ export default function ProvidersPage() {
         else if (selectedType === "vertexai") setBaseUrl("us-central1");
     };
 
-    const handleCreate = async (e: React.FormEvent) => {
+    const handleOpenAdd = () => {
+        setEditingProvider(null);
+        setName("");
+        setType("openai");
+        setBaseUrl("https://api.openai.com/v1");
+        setApiKey("");
+        setStatus("active");
+        setMetadataText("");
+        setError("");
+        setShowModal(true);
+    };
+
+    const handleOpenEdit = (p: Provider) => {
+        setEditingProvider(p);
+        setName(p.name);
+        setType(p.type);
+        setBaseUrl(p.base_url);
+        setApiKey("");
+        setStatus(p.status);
+        setMetadataText(p.metadata ? JSON.stringify(p.metadata, null, 2) : "");
+        setError("");
+        setShowModal(true);
+    };
+
+    const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
         setError("");
-        if (!name || !baseUrl || !apiKey) {
+        if (!name || !baseUrl || (!editingProvider && !apiKey)) {
             setError("Please fill in all required fields");
             return;
         }
@@ -120,20 +147,31 @@ export default function ProvidersPage() {
 
         setSubmitting(true);
         try {
-            await api.createProvider({
-                name,
-                type,
-                base_url: baseUrl,
-                api_key: apiKey,
-                metadata,
-            });
+            if (editingProvider) {
+                await api.updateProvider(editingProvider.id, {
+                    name,
+                    base_url: baseUrl,
+                    status,
+                    api_key: apiKey || undefined,
+                    metadata,
+                });
+            } else {
+                await api.createProvider({
+                    name,
+                    type,
+                    base_url: baseUrl,
+                    api_key: apiKey,
+                    metadata,
+                });
+            }
             setShowModal(false);
+            setEditingProvider(null);
             setName("");
             setApiKey("");
             setMetadataText("");
             fetchProviders();
         } catch (err: any) {
-            setError(err.message || "Failed to create provider");
+            setError(err.message || "Failed to save provider");
         } finally {
             setSubmitting(false);
         }
@@ -359,29 +397,46 @@ export default function ProvidersPage() {
                                     />
                                     <span>AES-256 Encrypted</span>
                                 </div>
-                                <button
-                                    onClick={() => handleDelete(p.id, p.name)}
-                                    className="btn btn-danger"
-                                    style={{
-                                        padding: "0.3rem 0.6rem",
-                                        fontSize: "0.75rem",
-                                    }}
-                                    title="Remove Provider"
-                                >
-                                    <Trash2
+                                <div style={{ display: "flex", gap: "0.4rem" }}>
+                                    <button
+                                        onClick={() => handleOpenEdit(p)}
+                                        className="btn btn-secondary"
                                         style={{
-                                            width: "14px",
-                                            height: "14px",
+                                            padding: "0.3rem 0.6rem",
+                                            fontSize: "0.75rem",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: "0.3rem",
                                         }}
-                                    />
-                                </button>
+                                        title="Edit Provider"
+                                    >
+                                        <Pencil style={{ width: "13px", height: "13px" }} />
+                                        <span>Edit</span>
+                                    </button>
+                                    <button
+                                        onClick={() => handleDelete(p.id, p.name)}
+                                        className="btn btn-danger"
+                                        style={{
+                                            padding: "0.3rem 0.6rem",
+                                            fontSize: "0.75rem",
+                                        }}
+                                        title="Remove Provider"
+                                    >
+                                        <Trash2
+                                            style={{
+                                                width: "13px",
+                                                height: "13px",
+                                            }}
+                                        />
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     ))}
                 </div>
             )}
 
-            {/* Add Provider Modal */}
+            {/* Add/Edit Provider Modal */}
             {showModal && (
                 <div
                     style={{
@@ -417,7 +472,7 @@ export default function ProvidersPage() {
                             }}
                         >
                             <h3 style={{ fontSize: "1.1rem", fontWeight: 600 }}>
-                                Add Upstream Provider
+                                {editingProvider ? "Edit Provider" : "Add Upstream Provider"}
                             </h3>
                             <button
                                 onClick={() => setShowModal(false)}
@@ -448,8 +503,8 @@ export default function ProvidersPage() {
                             </div>
                         )}
 
-                        <form onSubmit={handleCreate}>
-                            {templates.length > 0 && (
+                        <form onSubmit={handleSave}>
+                            {!editingProvider && templates.length > 0 && (
                                 <div className="form-group">
                                     <label className="form-label">
                                         {t("providers.add")} — {t("common.optional")}
@@ -484,63 +539,81 @@ export default function ProvidersPage() {
                                 />
                             </div>
 
-                            <div className="form-group">
-                                <label className="form-label">
-                                    {t("providers.type")} *
-                                </label>
-                                <select
-                                    className="form-select"
-                                    value={type}
-                                    onChange={(e) =>
-                                        handleTypeChange(e.target.value)
-                                    }
-                                >
-                                    <option value="openai">
-                                        OpenAI Official
-                                    </option>
-                                    <option value="anthropic">
-                                        Anthropic Claude
-                                    </option>
-                                    <option value="gemini">
-                                        Google Gemini
-                                    </option>
-                                    <option value="openai-compatible">
-                                        OpenAI Compatible (vLLM, Ollama)
-                                    </option>
-                                    <option value="deepseek">
-                                        DeepSeek (v4 flash/ V4 pro)
-                                    </option>
-                                    <option value="kimi">
-                                        Kimi / Moonshot (月之暗面)
-                                    </option>
-                                    <option value="zhipu">智谱 GLM-4</option>
-                                    <option value="qwen">通义千问 Qwen</option>
-                                    <option value="azure">Azure OpenAI</option>
-                                    <option value="bedrock">AWS Bedrock</option>
-                                    <option value="qianfan">
-                                        百度文心千帆
-                                    </option>
-                                    <option value="bailian">
-                                        阿里百炼 DashScope
-                                    </option>
-                                    <option value="volcengine">
-                                        火山引擎豆包
-                                    </option>
-                                    <option value="mistral">
-                                        Mistral AI
-                                    </option>
-                                    <option value="cohere">
-                                        Cohere
-                                    </option>
-                                    <option value="ollama">
-                                        Ollama (Local)
-                                    </option>
-                                    <option value="yi">零一万物 Yi</option>
-                                    <option value="baichuan">百川 Baichuan</option>
-                                    <option value="hunyuan">腾讯混元 Hunyuan</option>
-                                    <option value="vertexai">Google Vertex AI</option>
-                                </select>
-                            </div>
+                            {!editingProvider && (
+                                <div className="form-group">
+                                    <label className="form-label">
+                                        {t("providers.type")} *
+                                    </label>
+                                    <select
+                                        className="form-select"
+                                        value={type}
+                                        onChange={(e) =>
+                                            handleTypeChange(e.target.value)
+                                        }
+                                    >
+                                        <option value="openai">
+                                            OpenAI Official
+                                        </option>
+                                        <option value="anthropic">
+                                            Anthropic Claude
+                                        </option>
+                                        <option value="gemini">
+                                            Google Gemini
+                                        </option>
+                                        <option value="openai-compatible">
+                                            OpenAI Compatible (vLLM, Ollama)
+                                        </option>
+                                        <option value="deepseek">
+                                            DeepSeek (v4 flash/ V4 pro)
+                                        </option>
+                                        <option value="kimi">
+                                            Kimi / Moonshot (月之暗面)
+                                        </option>
+                                        <option value="zhipu">智谱 GLM-4</option>
+                                        <option value="qwen">通义千问 Qwen</option>
+                                        <option value="azure">Azure OpenAI</option>
+                                        <option value="bedrock">AWS Bedrock</option>
+                                        <option value="qianfan">
+                                            百度文心千帆
+                                        </option>
+                                        <option value="bailian">
+                                            阿里百炼 DashScope
+                                        </option>
+                                        <option value="volcengine">
+                                            火山引擎豆包
+                                        </option>
+                                        <option value="mistral">
+                                            Mistral AI
+                                        </option>
+                                        <option value="cohere">
+                                            Cohere
+                                        </option>
+                                        <option value="ollama">
+                                            Ollama (Local)
+                                        </option>
+                                        <option value="yi">零一万物 Yi</option>
+                                        <option value="baichuan">百川 Baichuan</option>
+                                        <option value="hunyuan">腾讯混元 Hunyuan</option>
+                                        <option value="vertexai">Google Vertex AI</option>
+                                    </select>
+                                </div>
+                            )}
+
+                            {editingProvider && (
+                                <div className="form-group">
+                                    <label className="form-label">
+                                        Status *
+                                    </label>
+                                    <select
+                                        className="form-select"
+                                        value={status}
+                                        onChange={(e) => setStatus(e.target.value)}
+                                    >
+                                        <option value="active">Active</option>
+                                        <option value="disabled">Disabled</option>
+                                    </select>
+                                </div>
+                            )}
 
                             <div className="form-group">
                                 <label className="form-label">{t("providers.baseUrl")} *</label>
@@ -555,15 +628,15 @@ export default function ProvidersPage() {
 
                             <div className="form-group">
                                 <label className="form-label">
-                                    {t("providers.apiKey")} * ({t("providers.credentialsEncrypted")})
+                                    {t("providers.apiKey")} {editingProvider ? "(Leave blank to keep existing key)" : "*"}
                                 </label>
                                 <input
                                     type="password"
                                     className="form-input"
-                                    placeholder="sk-..."
+                                    placeholder={editingProvider ? "••••••••••••••••" : "sk-..."}
                                     value={apiKey}
                                     onChange={(e) => setApiKey(e.target.value)}
-                                    required
+                                    required={!editingProvider}
                                 />
                             </div>
 

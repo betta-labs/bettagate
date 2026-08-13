@@ -256,6 +256,8 @@ export const api = {
   getProviderTemplates: () => request<{ data: ProviderTemplate[] }>('/providers/templates').then(r => r.data || []),
   createProvider: (p: { organization_id?: string; name: string; type: string; base_url: string; api_key: string; metadata?: Record<string, unknown> }) =>
     request<Provider>('/providers', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...p }) }),
+  updateProvider: (id: string, p: { name?: string; base_url?: string; status?: string; api_key?: string; metadata?: Record<string, unknown> }) =>
+    request<Provider>(`/providers/${id}`, { method: 'PUT', body: JSON.stringify(p) }),
   deleteProvider: (id: string) => request<{ status: string }>(`/providers/${id}`, { method: 'DELETE' }),
 
   // API Keys

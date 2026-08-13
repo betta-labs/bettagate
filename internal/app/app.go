@@ -918,22 +918,6 @@ func (a *App) Run() error {
 func runAutoMigrations(ctx context.Context, pool *pgxpool.Pool, log *logger.Logger) {
 	migrationFiles := []string{
 		"migrations/000001_init.up.sql",
-		"migrations/000002_sso_users.up.sql",
-		"migrations/000003_guardrails.up.sql",
-		"migrations/000004_webhooks.up.sql",
-		"migrations/000005_budgets.up.sql",
-		"migrations/000006_org_members.up.sql",
-		"migrations/000007_routing_strategies.up.sql",
-		"migrations/000008_key_quotas.up.sql",
-		"migrations/000009_admin_events.up.sql",
-		"migrations/000010_provider_types.up.sql",
-		"migrations/000011_routing_notify.up.sql",
-		"migrations/000012_prompts.up.sql",
-		"migrations/000013_vertexai_provider.up.sql",
-		"migrations/000014_projects.up.sql",
-		"migrations/000015_model_prices.up.sql",
-		"migrations/000016_decouple_provider_types.up.sql",
-		"migrations/000017_request_audit_logs.up.sql",
 	}
 
 	for _, file := range migrationFiles {
@@ -952,4 +936,7 @@ func runAutoMigrations(ctx context.Context, pool *pgxpool.Pool, log *logger.Logg
 			log.Info("auto migration applied successfully", logger.String("file", file))
 		}
 	}
+
+	// Auto-ensure UNIQUE constraint on provider_credentials(provider_id) for ON CONFLICT upsert
+	_, _ = pool.Exec(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS provider_credentials_provider_id_key ON provider_credentials (provider_id)`)
 }
