@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Bell, Plus, Trash2, CheckCircle2, Send, Lock } from "lucide-react";
 import { api, WebhookEndpoint } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function WebhooksPage() {
     const [endpoints, setEndpoints] = useState<WebhookEndpoint[]>([]);
@@ -70,21 +71,10 @@ export default function WebhooksPage() {
 
     return (
         <div>
-            <header style={{ marginBottom: "2rem" }}>
-                <h1 style={{ fontSize: "1.75rem", fontWeight: 700 }}>
-                    Webhook Notifications
-                </h1>
-                <p
-                    style={{
-                        color: "var(--muted-foreground)",
-                        fontSize: "0.875rem",
-                        marginTop: "0.25rem",
-                    }}
-                >
-                    Configure real-time Webhook endpoints for circuit breaker
-                    trips, budget alerts, and guardrail blocks.
-                </p>
-            </header>
+            <PageHeader
+                title="Webhook Notifications"
+                subtitle="Configure real-time Webhook endpoints for circuit breaker trips, budget alerts, and guardrail blocks."
+            />
 
             {/* Create Webhook Endpoint Form */}
             <div className="panel" style={{ marginBottom: "2rem" }}>
@@ -187,29 +177,17 @@ export default function WebhooksPage() {
 
             {/* Endpoints Table */}
             <div className="panel" style={{ padding: 0, overflow: "hidden" }}>
-                <table
-                    style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        textAlign: "left",
-                        fontSize: "0.875rem",
-                    }}
-                >
+                <table className="data-table">
                     <thead>
-                        <tr
-                            style={{
-                                backgroundColor: "var(--surface-sunken)",
-                                borderBottom: "1px solid var(--border)",
-                            }}
-                        >
-                            <th style={{ padding: "1rem" }}>Name</th>
-                            <th style={{ padding: "1rem" }}>Target URL</th>
-                            <th style={{ padding: "1rem" }}>Security</th>
-                            <th style={{ padding: "1rem" }}>
+                        <tr>
+                            <th>Name</th>
+                            <th>Target URL</th>
+                            <th>Security</th>
+                            <th>
                                 Subscribed Events
                             </th>
-                            <th style={{ padding: "1rem" }}>Status</th>
-                            <th style={{ padding: "1rem", textAlign: "right" }}>
+                            <th>Status</th>
+                            <th>
                                 Actions
                             </th>
                         </tr>

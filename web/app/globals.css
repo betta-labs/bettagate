@@ -293,6 +293,34 @@
     }
 }
 
+/* Metric grid: 4-up desktop, 2-up tablet, 1-up mobile */
+.metric-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+}
+
+.metric-grid > div:not(:last-child) {
+    border-right: 1px solid var(--border);
+}
+
+@media (max-width: 1023px) {
+    .metric-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+    .metric-grid > div:nth-child(2n) {
+        border-right: 0;
+    }
+}
+
+@media (max-width: 639px) {
+    .metric-grid {
+        grid-template-columns: 1fr;
+    }
+    .metric-grid > div {
+        border-right: 0;
+    }
+}
+
 /* ───────────────────────────────────────────────────────────
  * Shell & layout helpers (restyled to Paper & Ink: flat, hairline, 6px)
  * Kept so existing pages that reference these classes adopt the new system.

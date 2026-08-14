@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Building2, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { api, Organization } from '../../lib/api';
 import { useToast } from '../../components/ui';
+import { PageHeader } from '../../components/ui/PageHeader';
 
 export default function OrganizationsPage() {
   const [orgs, setOrgs] = useState<Organization[]>([]);
@@ -53,15 +54,10 @@ export default function OrganizationsPage() {
 
   return (
     <div>
-      <header style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <Building2 style={{ width: '24px', height: '24px', color: 'var(--accent)' }} />
-          Organizations
-        </h1>
-        <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-          Tenant boundaries for keys, providers, routing and usage attribution.
-        </p>
-      </header>
+      <PageHeader
+        title="Organizations"
+        subtitle="Tenant boundaries for keys, providers, routing and usage attribution."
+      />
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '1.5rem' }}>
         <div className="panel">

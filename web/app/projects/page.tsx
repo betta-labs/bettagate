@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { FolderKanban, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { api, Project } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function ProjectsPage() {
     const [projects, setProjects] = useState<Project[]>([]);
@@ -49,37 +50,16 @@ export default function ProjectsPage() {
 
     return (
         <div>
-            <header style={{ marginBottom: "2rem" }}>
-                <h1
-                    style={{
-                        fontSize: "1.75rem",
-                        fontWeight: 700,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "0.6rem",
-                    }}
-                >
-                    <FolderKanban
-                        style={{
-                            width: "24px",
-                            height: "24px",
-                            color: "var(--muted-foreground)",
-                        }}
-                    />
-                    Projects
-                </h1>
-                <p
-                    style={{
-                        color: "var(--muted-foreground)",
-                        fontSize: "0.875rem",
-                        marginTop: "0.25rem",
-                    }}
-                >
-                    Team-level grouping of API keys for per-project cost
-                    attribution. Bind keys via <code>project_id</code> on the
-                    API Keys page.
-                </p>
-            </header>
+            <PageHeader
+                title="Projects"
+                subtitle={
+                    <>
+                        Team-level grouping of API keys for per-project cost
+                        attribution. Bind keys via <code>project_id</code> on
+                        the API Keys page.
+                    </>
+                }
+            />
 
             <div
                 style={{

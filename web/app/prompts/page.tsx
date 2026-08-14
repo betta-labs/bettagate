@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { FileText, Plus, Trash2, ChevronDown, ChevronUp } from "lucide-react";
+import { Plus, Trash2, ChevronDown, ChevronUp } from "lucide-react";
 import { api, Prompt, PromptVersion } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/ui";
+import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function PromptsPage() {
     const { t } = useI18n();
@@ -88,46 +89,26 @@ export default function PromptsPage() {
 
     return (
         <div>
-            <header style={{ marginBottom: "2rem" }}>
-                <h1
-                    style={{
-                        fontSize: "1.75rem",
-                        fontWeight: 700,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "0.6rem",
-                    }}
-                >
-                    <FileText
-                        style={{
-                            width: "24px",
-                            height: "24px",
-                            color: "var(--success)",
-                        }}
-                    />
-                    {t("prompts.title")}
-                </h1>
-                <p
-                    style={{
-                        color: "var(--muted-foreground)",
-                        fontSize: "0.875rem",
-                        marginTop: "0.25rem",
-                    }}
-                >
-                    Versioned templates with{" "}
-                    <code
-                        style={{
-                            background: "var(--surface-sunken)",
-                            padding: "0 0.3rem",
-                            borderRadius: "4px",
-                        }}
-                    >
-                        {"{{variable}}"}
-                    </code>{" "}
-                    placeholders. Send <code>X-BettaGate-Prompt-ID</code> +{" "}
-                    <code>X-BettaGate-Prompt-Variables</code> headers to inject.
-                </p>
-            </header>
+            <PageHeader
+                title={t("prompts.title")}
+                subtitle={
+                    <>
+                        Versioned templates with{" "}
+                        <code
+                            style={{
+                                background: "var(--surface-sunken)",
+                                padding: "0 0.3rem",
+                                borderRadius: "var(--radius-sm)",
+                            }}
+                        >
+                            {"{{variable}}"}
+                        </code>{" "}
+                        placeholders. Send <code>X-BettaGate-Prompt-ID</code> +{" "}
+                        <code>X-BettaGate-Prompt-Variables</code> headers to
+                        inject.
+                    </>
+                }
+            />
 
             <div
                 style={{

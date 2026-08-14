@@ -87,11 +87,14 @@ export default function RoutingRulesPage() {
     const addTargetRow = () => {
         const nextPriority = targets.length + 1;
         const defaultProv = providers[0]?.id || "";
+        const p = providers[0];
+        const tmpl = templates.find((t) => t.type === p?.type);
+        const defaultModel = tmpl?.models?.[0]?.model_id || "";
         setTargets([
             ...targets,
             {
                 provider_id: defaultProv,
-                model_id: "gpt-4o-2024-08-06",
+                model_id: defaultModel,
                 priority: nextPriority,
                 weight: 100,
             },
@@ -483,7 +486,7 @@ export default function RoutingRulesPage() {
                 >
                     <div
                         style={{
-                            backgroundColor: "var(--bg-modal)",
+                            backgroundColor: "var(--card)",
                             border: "1px solid var(--border)",
                             borderRadius: "12px",
                             width: "560px",

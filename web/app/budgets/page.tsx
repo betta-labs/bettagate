@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Wallet, Save, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Save, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { api, Budget, UsageSummary } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../components/ui';
+import { PageHeader } from '../../components/ui/PageHeader';
 
 const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -87,15 +88,7 @@ export default function BudgetsPage() {
 
   return (
     <div>
-      <header style={{ marginBottom: '2rem' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-          <Wallet style={{ width: '24px', height: '24px', color: 'var(--warning)' }} />
-          {t('budgets.title')}
-        </h1>
-        <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', marginTop: '0.25rem' }}>
-          {t('budgets.subtitle')}
-        </p>
-      </header>
+      <PageHeader title={t('budgets.title')} subtitle={t('budgets.subtitle')} />
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
         {/* Current status */}

@@ -83,15 +83,11 @@ export default function UsagePage() {
                 style={{ padding: 0, marginBottom: "1.5rem" }}
             >
                 <div
-                    style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(4, 1fr)",
-                    }}
+                    className="metric-grid"
                 >
                     <div
                         style={{
                             padding: "1.1rem 1.25rem",
-                            borderRight: "1px solid var(--border)",
                         }}
                     >
                         <Metric
@@ -104,7 +100,6 @@ export default function UsagePage() {
                     <div
                         style={{
                             padding: "1.1rem 1.25rem",
-                            borderRight: "1px solid var(--border)",
                         }}
                     >
                         <Metric
@@ -117,7 +112,6 @@ export default function UsagePage() {
                     <div
                         style={{
                             padding: "1.1rem 1.25rem",
-                            borderRight: "1px solid var(--border)",
                         }}
                     >
                         <Metric

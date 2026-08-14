@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { api, GuardrailRule } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function GuardrailsPage() {
     const [rules, setRules] = useState<GuardrailRule[]>([]);
@@ -75,21 +76,10 @@ export default function GuardrailsPage() {
 
     return (
         <div>
-            <header style={{ marginBottom: "2rem" }}>
-                <h1 style={{ fontSize: "1.75rem", fontWeight: 700 }}>
-                    Guardrails & Prompt Defense
-                </h1>
-                <p
-                    style={{
-                        color: "var(--muted-foreground)",
-                        fontSize: "0.875rem",
-                        marginTop: "0.25rem",
-                    }}
-                >
-                    Configure real-time prompt injection, jailbreak defense, and
-                    content compliance rules.
-                </p>
-            </header>
+            <PageHeader
+                title="Guardrails & Prompt Defense"
+                subtitle="Configure real-time prompt injection, jailbreak defense, and content compliance rules."
+            />
 
             {/* Overview Cards */}
             <div
@@ -356,27 +346,15 @@ export default function GuardrailsPage() {
 
             {/* Rules Table */}
             <div className="panel" style={{ padding: 0, overflow: "hidden" }}>
-                <table
-                    style={{
-                        width: "100%",
-                        borderCollapse: "collapse",
-                        textAlign: "left",
-                        fontSize: "0.875rem",
-                    }}
-                >
+                <table className="data-table">
                     <thead>
-                        <tr
-                            style={{
-                                backgroundColor: "var(--surface-sunken)",
-                                borderBottom: "1px solid var(--border)",
-                            }}
-                        >
-                            <th style={{ padding: "1rem" }}>Rule Name</th>
-                            <th style={{ padding: "1rem" }}>Category</th>
-                            <th style={{ padding: "1rem" }}>Action</th>
-                            <th style={{ padding: "1rem" }}>Patterns</th>
-                            <th style={{ padding: "1rem" }}>Status</th>
-                            <th style={{ padding: "1rem", textAlign: "right" }}>
+                        <tr>
+                            <th>Rule Name</th>
+                            <th>Category</th>
+                            <th>Action</th>
+                            <th>Patterns</th>
+                            <th>Status</th>
+                            <th>
                                 Actions
                             </th>
                         </tr>

@@ -92,10 +92,14 @@ export default function APIKeysPage() {
             });
     };
 
-    const copyToClipboard = (text: string) => {
-        navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
+    const copyToClipboard = async (text: string) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {
+            toast.error("Copy failed — clipboard unavailable");
+        }
     };
 
     return (
@@ -240,74 +244,25 @@ export default function APIKeysPage() {
                 />
             ) : (
                 <Card style={{ padding: 0, overflow: "hidden" }}>
-                    <table
-                        style={{
-                            width: "100%",
-                            borderCollapse: "collapse",
-                            textAlign: "left",
-                            fontSize: "0.875rem",
-                        }}
-                    >
+                    <table className="data-table">
                         <thead>
-                            <tr
-                                style={{
-                                    borderBottom: "1px solid var(--border)",
-                                    backgroundColor: "var(--surface-sunken)",
-                                }}
-                            >
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                            <tr>
+                                <th>
                                     Name
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     Key Hint
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     Monthly Budget
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     Status
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     Created At
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                        textAlign: "right",
-                                    }}
-                                >
+                                <th>
                                     Actions
                                 </th>
                             </tr>

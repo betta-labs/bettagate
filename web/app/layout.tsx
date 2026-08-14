@@ -72,6 +72,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<UserType | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [healthy, setHealthy] = useState<boolean | null>(null);
 
   useEffect(() => {
     api.getMe().then(u => setCurrentUser(u)).catch(() => setCurrentUser(null));
@@ -81,6 +82,25 @@ function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setSidebarOpen(false);
   }, [pathname]);
+
+  // Poll the admin-plane health endpoint through the Next.js rewrite.
+  useEffect(() => {
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const res = await fetch('/healthz', { credentials: 'include' });
+        if (!cancelled) setHealthy(res.ok);
+      } catch {
+        if (!cancelled) setHealthy(false);
+      }
+    };
+    check();
+    const timer = setInterval(check, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   const handleLogout = async () => {
     try { await api.logout(); } catch { /* noop */ }
@@ -179,12 +199,12 @@ function Shell({ children }: { children: React.ReactNode }) {
         {/* Gateway status — flat, hairline */}
         <div className="flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-md)] border border-[var(--border)]" style={{ background: 'var(--sidebar-accent)' }}>
           <div className="flex items-center gap-1.5 text-[0.72rem]" style={{ color: 'var(--muted-foreground)' }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: 'var(--success)', flexShrink: 0 }} />
-            {t('layout.gatewayHealthy')}
+            <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: healthy === false ? 'var(--danger)' : healthy === true ? 'var(--success)' : 'var(--muted-foreground)', flexShrink: 0 }} />
+            {healthy === false ? t('layout.gatewayUnreachable') : t('layout.gatewayHealthy')}
           </div>
           <div className="flex items-center gap-2">
             <LanguageSwitcher />
-            <a href="http://localhost:8081/healthz" target="_blank" rel="noreferrer" style={{ color: 'var(--muted-foreground)', display: 'flex' }}>
+            <a href="/healthz" target="_blank" rel="noreferrer" style={{ color: 'var(--muted-foreground)', display: 'flex' }}>
               <ExternalLink style={{ width: 12, height: 12 }} />
             </a>
           </div>

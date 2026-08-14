@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { LayoutGrid, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { api, Application } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function ApplicationsPage() {
     const [apps, setApps] = useState<Application[]>([]);
@@ -52,36 +53,10 @@ export default function ApplicationsPage() {
 
     return (
         <div>
-            <header style={{ marginBottom: "2rem" }}>
-                <h1
-                    style={{
-                        fontSize: "1.75rem",
-                        fontWeight: 700,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "0.6rem",
-                    }}
-                >
-                    <LayoutGrid
-                        style={{
-                            width: "24px",
-                            height: "24px",
-                            color: "var(--muted-foreground)",
-                        }}
-                    />
-                    Applications
-                </h1>
-                <p
-                    style={{
-                        color: "var(--muted-foreground)",
-                        fontSize: "0.875rem",
-                        marginTop: "0.25rem",
-                    }}
-                >
-                    Logical consumers (CLI, IDE, backend, agent) for per-app
-                    cost attribution and budgets.
-                </p>
-            </header>
+            <PageHeader
+                title="Applications"
+                subtitle="Logical consumers (CLI, IDE, backend, agent) for per-app cost attribution and budgets."
+            />
 
             <div
                 style={{

@@ -146,6 +146,14 @@ export default function ProvidersPage() {
                 toast.error("JSON error in metadata formatting");
                 return;
             }
+            if (
+                typeof parsedMetadata !== "object" ||
+                parsedMetadata === null ||
+                Array.isArray(parsedMetadata)
+            ) {
+                toast.error("Metadata must be a JSON object");
+                return;
+            }
         }
 
         setSubmitting(true);
@@ -366,74 +374,25 @@ export default function ProvidersPage() {
                 />
             ) : (
                 <Card style={{ padding: 0, overflow: "hidden" }}>
-                    <table
-                        style={{
-                            width: "100%",
-                            borderCollapse: "collapse",
-                            textAlign: "left",
-                            fontSize: "0.875rem",
-                        }}
-                    >
+                    <table className="data-table">
                         <thead>
-                            <tr
-                                style={{
-                                    borderBottom: "1px solid var(--border)",
-                                    backgroundColor: "var(--surface-sunken)",
-                                }}
-                            >
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                            <tr>
+                                <th>
                                     {t("providers.col.name")}
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     {t("providers.col.type")}
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     {t("providers.col.baseUrl")}
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     {t("providers.col.keyStatus")}
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                    }}
-                                >
+                                <th>
                                     {t("providers.col.status")}
                                 </th>
-                                <th
-                                    style={{
-                                        padding: "0.85rem 1.25rem",
-                                        color: "var(--muted-foreground)",
-                                        fontWeight: 600,
-                                        textAlign: "right",
-                                    }}
-                                >
+                                <th>
                                     Actions
                                 </th>
                             </tr>
