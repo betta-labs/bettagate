@@ -380,7 +380,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
     application_id   UUID        REFERENCES applications (id) ON DELETE SET NULL,
     user_id          UUID,
     provider_id      UUID        REFERENCES providers (id) ON DELETE SET NULL,
-    model_id         UUID        REFERENCES models (id) ON DELETE SET NULL,
+    model_id         TEXT,
     input_tokens     INTEGER     NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
     output_tokens    INTEGER     NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
     total_tokens     INTEGER     NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -70,6 +71,21 @@ func TestSchemaMatchesCode(t *testing.T) {
 			if err != nil && (strings.Contains(err.Error(), "42P01") ||
 				strings.Contains(err.Error(), "missing FROM-clause")) {
 				return err
+			}
+			return nil
+		}},
+		{"usage_events.model_id is text (model-name ledger)", func() error {
+			// model_id stores the upstream model NAME (e.g. deepseek-v4-flash);
+			// a UUID column silently NULLs every insert via the repo's regex.
+			var typ string
+			if err := pool.QueryRow(ctx,
+				`SELECT data_type FROM information_schema.columns
+				 WHERE table_name = 'usage_events' AND column_name = 'model_id'`,
+			).Scan(&typ); err != nil {
+				return err
+			}
+			if typ != "text" {
+				return fmt.Errorf("usage_events.model_id is %s, want text", typ)
 			}
 			return nil
 		}},
