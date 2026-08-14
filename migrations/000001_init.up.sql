@@ -28,10 +28,10 @@ ON CONFLICT (slug) DO NOTHING;
 CREATE TABLE IF NOT EXISTS users (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email         TEXT NOT NULL UNIQUE,
-    password_hash TEXT,
-    role          TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('platform_admin', 'user')),
+    name          TEXT,
+    avatar_url    TEXT,
+    global_role   TEXT NOT NULL DEFAULT 'user',
     status        TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
-    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -228,39 +228,40 @@ AFTER INSERT OR UPDATE OR DELETE ON routing_rules
 FOR EACH ROW EXECUTE FUNCTION bettagate_notify_routing();
 
 -- ---------------------------------------------------------------------------
--- 11. guardrails
+-- 11. guardrail_rules
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS guardrails (
+CREATE TABLE IF NOT EXISTS guardrail_rules (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     name            VARCHAR(128) NOT NULL,
-    description     TEXT,
-    mode            VARCHAR(32) NOT NULL DEFAULT 'pre_call' CHECK (mode IN ('pre_call', 'post_call', 'both')),
+    category        VARCHAR(64) NOT NULL DEFAULT 'prompt_injection'
+                      CHECK (category IN ('prompt_injection', 'jailbreak', 'pii', 'keyword_blacklist')),
     action          VARCHAR(32) NOT NULL DEFAULT 'block' CHECK (action IN ('block', 'log', 'sanitize')),
-    rules           JSONB NOT NULL DEFAULT '[]'::jsonb,
+    patterns        JSONB NOT NULL DEFAULT '[]'::jsonb,
     status          VARCHAR(32) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT guardrails_org_name_key UNIQUE (organization_id, name)
+    CONSTRAINT guardrail_rules_org_name_key UNIQUE (organization_id, name)
 );
 
-CREATE INDEX IF NOT EXISTS guardrails_organization_id_idx ON guardrails (organization_id);
+CREATE INDEX IF NOT EXISTS guardrail_rules_organization_id_idx ON guardrail_rules (organization_id);
 
 -- ---------------------------------------------------------------------------
--- 12. webhooks
+-- 12. webhook_endpoints
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS webhooks (
+CREATE TABLE IF NOT EXISTS webhook_endpoints (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id UUID NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    name            VARCHAR(128) NOT NULL,
     url             TEXT NOT NULL,
-    secret_key      TEXT NOT NULL,
+    secret          TEXT,
     events          JSONB NOT NULL DEFAULT '[]'::jsonb,
     status          TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS webhooks_organization_id_idx ON webhooks (organization_id);
+CREATE INDEX IF NOT EXISTS webhook_endpoints_organization_id_idx ON webhook_endpoints (organization_id);
 
 -- ---------------------------------------------------------------------------
 -- 13. budgets
@@ -268,11 +269,9 @@ CREATE INDEX IF NOT EXISTS webhooks_organization_id_idx ON webhooks (organizatio
 CREATE TABLE IF NOT EXISTS budgets (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id   UUID NOT NULL UNIQUE REFERENCES organizations (id) ON DELETE CASCADE,
-    max_budget_usd    NUMERIC(20, 10) NOT NULL CHECK (max_budget_usd >= 0),
-    current_spend_usd NUMERIC(20, 10) NOT NULL DEFAULT 0 CHECK (current_spend_usd >= 0),
-    alert_threshold   NUMERIC(5, 2) NOT NULL DEFAULT 80.0,
-    status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended')),
-    reset_period      TEXT NOT NULL DEFAULT 'monthly' CHECK (reset_period IN ('monthly', 'daily', 'never')),
+    monthly_limit_usd NUMERIC(20, 10) NOT NULL CHECK (monthly_limit_usd >= 0),
+    soft_ratio        NUMERIC(5, 2) NOT NULL DEFAULT 0.80 CHECK (soft_ratio > 0 AND soft_ratio <= 1),
+    status            TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
