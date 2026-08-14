@@ -13,6 +13,7 @@ import { api, GuardrailRule } from "../../lib/api";
 import { useToast } from "../../components/ui";
 import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { DataTable, StatusPill } from "../../components/gateway";
 
 export default function GuardrailsPage() {
     const { t } = useI18n();
@@ -346,150 +347,111 @@ export default function GuardrailsPage() {
 
             {/* Rules Table */}
             <div className="panel" style={{ padding: 0, overflow: "hidden" }}>
-                <table className="data-table">
-                    <thead>
-                        <tr>
-                            <th>{t("guardrails.ruleName")}</th>
-                            <th>{t("guardrails.category")}</th>
-                            <th>{t("guardrails.action")}</th>
-                            <th>{t("guardrails.patterns")}</th>
-                            <th>{t("common.status")}</th>
-                            <th>
-                                {t("common.actions")}
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {loading ? (
-                            <tr>
-                                <td
-                                    colSpan={6}
-                                    style={{
-                                        padding: "2rem",
-                                        textAlign: "center",
-                                        color: "var(--muted-foreground)",
-                                    }}
-                                >
-                                    {t("common.loading")}
-                                </td>
-                            </tr>
-                        ) : rules.length === 0 ? (
-                            <tr>
-                                <td
-                                    colSpan={6}
-                                    style={{
-                                        padding: "2rem",
-                                        textAlign: "center",
-                                        color: "var(--muted-foreground)",
-                                    }}
-                                >
-                                    {t("guardrails.empty")}
-                                </td>
-                            </tr>
-                        ) : (
-                            rules.map((rule) => (
-                                <tr
-                                    key={rule.id}
-                                    style={{
-                                        borderBottom: "1px solid var(--border)",
-                                    }}
-                                >
-                                    <td
-                                        style={{
-                                            padding: "1rem",
-                                            fontWeight: 600,
-                                        }}
-                                    >
+                {loading ? (
+                    <p
+                        style={{
+                            color: "var(--muted-foreground)",
+                            padding: "2rem",
+                            textAlign: "center",
+                        }}
+                    >
+                        {t("common.loading")}
+                    </p>
+                ) : rules.length === 0 ? (
+                    <p
+                        style={{
+                            color: "var(--muted-foreground)",
+                            padding: "2rem",
+                            textAlign: "center",
+                        }}
+                    >
+                        {t("guardrails.empty")}
+                    </p>
+                ) : (
+                    <DataTable
+                        columns={[
+                            {
+                                key: "name",
+                                header: t("guardrails.ruleName"),
+                                render: (rule: GuardrailRule) => (
+                                    <span style={{ fontWeight: 600 }}>
                                         {rule.name}
-                                    </td>
-                                    <td
+                                    </span>
+                                ),
+                            },
+                            {
+                                key: "category",
+                                header: t("guardrails.category"),
+                                render: (rule: GuardrailRule) => (
+                                    <span
                                         style={{
-                                            padding: "1rem",
                                             color: "var(--muted-foreground)",
                                             textTransform: "capitalize",
                                         }}
                                     >
                                         {rule.category.replace("_", " ")}
-                                    </td>
-                                    <td style={{ padding: "1rem" }}>
-                                        <span
-                                            style={{
-                                                padding: "0.2rem 0.5rem",
-                                                borderRadius: "4px",
-                                                fontSize: "0.75rem",
-                                                fontWeight: 600,
-                                                backgroundColor:
-                                                    rule.action === "block"
-                                                        ? "var(--danger-surface)"
-                                                        : "var(--warning-surface)",
-                                                color:
-                                                    rule.action === "block"
-                                                        ? "var(--danger)"
-                                                        : "var(--warning)",
-                                            }}
-                                        >
-                                            {rule.action.toUpperCase()}
-                                        </span>
-                                    </td>
-                                    <td
+                                    </span>
+                                ),
+                            },
+                            {
+                                key: "action",
+                                header: t("guardrails.action"),
+                                render: (rule: GuardrailRule) => (
+                                    <StatusPill
+                                        tone={
+                                            rule.action === "block"
+                                                ? "danger"
+                                                : "warning"
+                                        }
+                                    >
+                                        {rule.action.toUpperCase()}
+                                    </StatusPill>
+                                ),
+                            },
+                            {
+                                key: "patterns",
+                                header: t("guardrails.patterns"),
+                                mono: true,
+                                render: (rule: GuardrailRule) =>
+                                    rule.patterns.join(", "),
+                            },
+                            {
+                                key: "status",
+                                header: t("common.status"),
+                                render: () => (
+                                    <StatusPill tone="success" dot>
+                                        {t("common.active")}
+                                    </StatusPill>
+                                ),
+                            },
+                            {
+                                key: "actions",
+                                header: t("common.actions"),
+                                align: "right",
+                                render: (rule: GuardrailRule) => (
+                                    <button
+                                        onClick={() => handleDelete(rule.id)}
                                         style={{
-                                            padding: "1rem",
-                                            color: "var(--muted-foreground)",
-                                            fontSize: "0.8rem",
-                                            fontFamily: "var(--font-mono)",
+                                            background: "none",
+                                            border: "none",
+                                            color: "var(--danger)",
+                                            cursor: "pointer",
                                         }}
                                     >
-                                        {rule.patterns.join(", ")}
-                                    </td>
-                                    <td style={{ padding: "1rem" }}>
-                                        <span
+                                        <Trash2
                                             style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "0.35rem",
-                                                color: "var(--success)",
-                                                fontSize: "0.75rem",
+                                                width: "16px",
+                                                height: "16px",
                                             }}
-                                        >
-                                            <CheckCircle2
-                                                style={{
-                                                    width: "14px",
-                                                    height: "14px",
-                                                }}
-                                            />{" "}
-                                            {t("common.active")}
-                                        </span>
-                                    </td>
-                                    <td
-                                        style={{
-                                            padding: "1rem",
-                                            textAlign: "right",
-                                        }}
-                                    >
-                                        <button
-                                            onClick={() =>
-                                                handleDelete(rule.id)
-                                            }
-                                            style={{
-                                                background: "none",
-                                                border: "none",
-                                                color: "var(--danger)",
-                                                cursor: "pointer",
-                                            }}
-                                        >
-                                            <Trash2
-                                                style={{
-                                                    width: "16px",
-                                                    height: "16px",
-                                                }}
-                                            />
-                                        </button>
-                                    </td>
-                                </tr>
-                            ))
-                        )}
-                    </tbody>
-                </table>
+                                        />
+                                    </button>
+                                ),
+                            },
+                        ]}
+                        data={rules}
+                        rowKey={(rule) => rule.id}
+                    />
+                )}
             </div>
         </div>
     );

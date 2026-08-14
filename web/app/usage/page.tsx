@@ -9,6 +9,7 @@ import { Panel } from "../../components/ui/Panel";
 import { Metric } from "../../components/ui/Metric";
 import { Mono } from "../../components/ui/Mono";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { DataTable, StatusPill } from "../../components/gateway";
 
 function displayAppName(name?: string | null): string {
     if (!name || name === "unknown" || name === "*") return "—";
@@ -145,19 +146,13 @@ export default function UsagePage() {
                         {t("usage.noAppAttribution")}
                     </p>
                 ) : (
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>{t("common.name")}</th>
-                                <th>{t("usage.requests")}</th>
-                                <th>{t("usage.tokens")}</th>
-                                <th>{t("usage.cost")}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {appBreakdown.map((a, i) => (
-                                <tr key={a.application_id || i}>
-                                    <td style={{ fontWeight: 600 }}>
+                    <DataTable
+                        columns={[
+                            {
+                                key: "name",
+                                header: t("common.name"),
+                                render: (a: AppUsageSummary) => (
+                                    <>
                                         {displayAppName(a.app_name)}
                                         {!a.app_name ||
                                         a.app_name === "unknown" ? (
@@ -172,16 +167,32 @@ export default function UsagePage() {
                                                 {t("usage.unattributed")}
                                             </span>
                                         ) : null}
-                                    </td>
-                                    <td>{a.total_requests.toLocaleString()}</td>
-                                    <td>{a.total_tokens.toLocaleString()}</td>
-                                    <td style={{ textAlign: "right" }}>
-                                        ${a.total_cost.toFixed(4)}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                                    </>
+                                ),
+                            },
+                            {
+                                key: "requests",
+                                header: t("usage.requests"),
+                                render: (a: AppUsageSummary) =>
+                                    a.total_requests.toLocaleString(),
+                            },
+                            {
+                                key: "tokens",
+                                header: t("usage.tokens"),
+                                render: (a: AppUsageSummary) =>
+                                    a.total_tokens.toLocaleString(),
+                            },
+                            {
+                                key: "cost",
+                                header: t("usage.cost"),
+                                align: "right",
+                                render: (a: AppUsageSummary) =>
+                                    `$${a.total_cost.toFixed(4)}`,
+                            },
+                        ]}
+                        data={appBreakdown}
+                        rowKey={(a, i) => a.application_id || String(i)}
+                    />
                 )}
             </Panel>
 
@@ -219,27 +230,22 @@ export default function UsagePage() {
                         description={t("usage.noLogsDesc")}
                     />
                 ) : (
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>{t("usage.requestId")}</th>
-                                <th>{t("usage.time")}</th>
-                                <th>{t("common.status")}</th>
-                                <th>{t("usage.model")}</th>
-                                <th>{t("usage.tokensInOut")}</th>
-                                <th>{t("usage.latency")}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {logs.map((evt) => (
-                                <tr key={evt.id}>
-                                    <td>
-                                        <Mono>
-                                            {evt.request_id ||
-                                                evt.id.slice(0, 12)}
-                                        </Mono>
-                                    </td>
-                                    <td
+                    <DataTable
+                        columns={[
+                            {
+                                key: "requestId",
+                                header: t("usage.requestId"),
+                                render: (evt: UsageEvent) => (
+                                    <Mono>
+                                        {evt.request_id || evt.id.slice(0, 12)}
+                                    </Mono>
+                                ),
+                            },
+                            {
+                                key: "time",
+                                header: t("usage.time"),
+                                render: (evt: UsageEvent) => (
+                                    <span
                                         style={{
                                             color: "var(--muted-foreground)",
                                             fontSize: "0.8rem",
@@ -248,24 +254,41 @@ export default function UsagePage() {
                                         {new Date(
                                             evt.created_at,
                                         ).toLocaleString()}
-                                    </td>
-                                    <td>
-                                        <span
-                                            className={`badge ${evt.status === "success" ? "badge-active" : "badge-unhealthy"}`}
-                                            title={evt.error_code || evt.status}
-                                        >
-                                            {evt.status}
-                                            {evt.error_code
-                                                ? ` · ${evt.error_code}`
-                                                : ""}
-                                        </span>
-                                    </td>
-                                    <td>
-                                        <Mono>
-                                            {displayModel(evt.model_id)}
-                                        </Mono>
-                                    </td>
-                                    <td style={{ fontSize: "0.85rem" }}>
+                                    </span>
+                                ),
+                            },
+                            {
+                                key: "status",
+                                header: t("common.status"),
+                                render: (evt: UsageEvent) => (
+                                    <StatusPill
+                                        tone={
+                                            evt.status === "success"
+                                                ? "success"
+                                                : evt.status === "error"
+                                                  ? "danger"
+                                                  : "neutral"
+                                        }
+                                    >
+                                        {evt.status}
+                                        {evt.error_code
+                                            ? ` · ${evt.error_code}`
+                                            : ""}
+                                    </StatusPill>
+                                ),
+                            },
+                            {
+                                key: "model",
+                                header: t("usage.model"),
+                                mono: true,
+                                render: (evt: UsageEvent) =>
+                                    displayModel(evt.model_id),
+                            },
+                            {
+                                key: "tokens",
+                                header: t("usage.tokensInOut"),
+                                render: (evt: UsageEvent) => (
+                                    <>
                                         <span>{evt.input_tokens}</span>
                                         <span
                                             style={{
@@ -285,21 +308,21 @@ export default function UsagePage() {
                                         >
                                             ({evt.total_tokens} {t("usage.totalLabel")})
                                         </span>
-                                    </td>
-                                    <td
-                                        style={{
-                                            color: "var(--muted-foreground)",
-                                            fontSize: "0.8rem",
-                                        }}
-                                    >
-                                        {evt.latency_ms
-                                            ? `${evt.latency_ms} ms`
-                                            : "—"}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                                    </>
+                                ),
+                            },
+                            {
+                                key: "latency",
+                                header: t("usage.latency"),
+                                render: (evt: UsageEvent) =>
+                                    evt.latency_ms
+                                        ? `${evt.latency_ms} ms`
+                                        : "—",
+                            },
+                        ]}
+                        data={logs}
+                        rowKey={(evt) => evt.id}
+                    />
                 )}
             </Panel>
         </div>

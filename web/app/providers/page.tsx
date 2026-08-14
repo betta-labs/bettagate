@@ -9,21 +9,18 @@ import {
     Server,
     Key,
     Lock,
-    CheckCircle2,
-    AlertTriangle,
     Pencil,
-    Zap,
 } from "lucide-react";
 import {
     PageHeader,
     Card,
-    Badge,
     Button,
     Modal,
     EmptyState,
     LoadingSpinner,
     useToast,
 } from "../../components/ui";
+import { DataTable, StatusPill } from "../../components/gateway";
 
 export default function ProvidersPage() {
     const { t } = useI18n();
@@ -374,178 +371,153 @@ export default function ProvidersPage() {
                 />
             ) : (
                 <Card style={{ padding: 0, overflow: "hidden" }}>
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>
-                                    {t("providers.col.name")}
-                                </th>
-                                <th>
-                                    {t("providers.col.type")}
-                                </th>
-                                <th>
-                                    {t("providers.col.baseUrl")}
-                                </th>
-                                <th>
-                                    {t("providers.col.keyStatus")}
-                                </th>
-                                <th>
-                                    {t("providers.col.status")}
-                                </th>
-                                <th>
-                                    Actions
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filteredProviders.map((p) => (
-                                <tr
-                                    key={p.id}
-                                    style={{
-                                        borderBottom: "1px solid var(--border)",
-                                    }}
-                                >
-                                    <td
+                    <DataTable
+                        columns={[
+                            {
+                                key: "name",
+                                header: t("providers.col.name"),
+                                render: (p: Provider) => (
+                                    <div
                                         style={{
-                                            padding: "0.9rem 1.25rem",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: "0.5rem",
                                             fontWeight: 600,
-                                            color: "var(--foreground)",
                                         }}
                                     >
-                                        <div
+                                        <Server
                                             style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "0.5rem",
+                                                width: "16px",
+                                                height: "16px",
+                                                color: "var(--accent)",
                                             }}
-                                        >
-                                            <Server
+                                        />
+                                        <span>{p.name}</span>
+                                    </div>
+                                ),
+                            },
+                            {
+                                key: "type",
+                                header: t("providers.col.type"),
+                                render: (p: Provider) => (
+                                    <StatusPill tone="neutral">
+                                        {p.type}
+                                    </StatusPill>
+                                ),
+                            },
+                            {
+                                key: "baseUrl",
+                                header: t("providers.col.baseUrl"),
+                                mono: true,
+                                render: (p: Provider) => p.base_url,
+                            },
+                            {
+                                key: "keyStatus",
+                                header: t("providers.col.keyStatus"),
+                                render: (p: Provider) => (
+                                    <div
+                                        style={{
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: "0.35rem",
+                                            color: p.has_api_key
+                                                ? "var(--success)"
+                                                : "var(--warning)",
+                                            fontSize: "0.8rem",
+                                        }}
+                                    >
+                                        {p.has_api_key ? (
+                                            <Lock
                                                 style={{
-                                                    width: "16px",
-                                                    height: "16px",
-                                                    color: "var(--accent)",
+                                                    width: "13px",
+                                                    height: "13px",
                                                 }}
                                             />
-                                            <span>{p.name}</span>
-                                        </div>
-                                    </td>
-                                    <td style={{ padding: "0.9rem 1.25rem" }}>
-                                        <span
-                                            className="badge badge-neutral"
-                                            style={{
-                                                textTransform: "uppercase",
-                                                fontSize: "0.7rem",
-                                            }}
-                                        >
-                                            {p.type}
+                                        ) : (
+                                            <Key
+                                                style={{
+                                                    width: "13px",
+                                                    height: "13px",
+                                                }}
+                                            />
+                                        )}
+                                        <span>
+                                            {p.has_api_key
+                                                ? t("providers.keyConfigured")
+                                                : t("providers.noKey")}
                                         </span>
-                                    </td>
-                                    <td
+                                    </div>
+                                ),
+                            },
+                            {
+                                key: "status",
+                                header: t("providers.col.status"),
+                                render: (p: Provider) => (
+                                    <StatusPill
+                                        tone={
+                                            p.status === "active"
+                                                ? "success"
+                                                : p.status === "unhealthy"
+                                                  ? "warning"
+                                                  : "neutral"
+                                        }
+                                        dot={p.status === "active"}
+                                    >
+                                        {p.status}
+                                    </StatusPill>
+                                ),
+                            },
+                            {
+                                key: "actions",
+                                header: t("common.actions"),
+                                align: "right",
+                                render: (p: Provider) => (
+                                    <div
                                         style={{
-                                            padding: "0.9rem 1.25rem",
-                                            fontFamily: "var(--font-mono)",
-                                            fontSize: "0.8rem",
-                                            color: "var(--muted-foreground)",
+                                            display: "flex",
+                                            justifyContent: "flex-end",
+                                            gap: "0.4rem",
                                         }}
                                     >
-                                        {p.base_url}
-                                    </td>
-                                    <td style={{ padding: "0.9rem 1.25rem" }}>
-                                        <div
-                                            style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "0.35rem",
-                                                color: p.has_api_key
-                                                    ? "var(--success)"
-                                                    : "var(--warning)",
-                                                fontSize: "0.8rem",
-                                            }}
-                                        >
-                                            {p.has_api_key ? (
-                                                <Lock
+                                        <Button
+                                            variant="ghost"
+                                            icon={
+                                                <Pencil
                                                     style={{
-                                                        width: "13px",
-                                                        height: "13px",
+                                                        width: "14px",
+                                                        height: "14px",
                                                     }}
                                                 />
-                                            ) : (
-                                                <Key
-                                                    style={{
-                                                        width: "13px",
-                                                        height: "13px",
-                                                    }}
-                                                />
-                                            )}
-                                            <span>
-                                                {p.has_api_key
-                                                    ? "Encrypted API Key"
-                                                    : "No Key Configured"}
-                                            </span>
-                                        </div>
-                                    </td>
-                                    <td style={{ padding: "0.9rem 1.25rem" }}>
-                                        <Badge
-                                            variant={
-                                                p.status === "active"
-                                                    ? "active"
-                                                    : "disabled"
+                                            }
+                                            onClick={() =>
+                                                handleOpenEditModal(p)
                                             }
                                         >
-                                            {p.status}
-                                        </Badge>
-                                    </td>
-                                    <td
-                                        style={{
-                                            padding: "0.9rem 1.25rem",
-                                            textAlign: "right",
-                                        }}
-                                    >
-                                        <div
-                                            style={{
-                                                display: "flex",
-                                                justifyContent: "flex-end",
-                                                gap: "0.4rem",
-                                            }}
+                                            {t("providers.edit")}
+                                        </Button>
+                                        <Button
+                                            variant="danger"
+                                            icon={
+                                                <Trash2
+                                                    style={{
+                                                        width: "14px",
+                                                        height: "14px",
+                                                    }}
+                                                />
+                                            }
+                                            onClick={() =>
+                                                handleDelete(p.id, p.name)
+                                            }
                                         >
-                                            <Button
-                                                variant="ghost"
-                                                icon={
-                                                    <Pencil
-                                                        style={{
-                                                            width: "14px",
-                                                            height: "14px",
-                                                        }}
-                                                    />
-                                                }
-                                                onClick={() =>
-                                                    handleOpenEditModal(p)
-                                                }
-                                            >
-                                                Edit
-                                            </Button>
-                                            <Button
-                                                variant="danger"
-                                                icon={
-                                                    <Trash2
-                                                        style={{
-                                                            width: "14px",
-                                                            height: "14px",
-                                                        }}
-                                                    />
-                                                }
-                                                onClick={() =>
-                                                    handleDelete(p.id, p.name)
-                                                }
-                                            >
-                                                Delete
-                                            </Button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                                            {t("common.delete")}
+                                        </Button>
+                                    </div>
+                                ),
+                            },
+                        ]}
+                        data={filteredProviders}
+                        rowKey={(p) => p.id}
+                    />
                 </Card>
             )}
 
@@ -553,7 +525,11 @@ export default function ProvidersPage() {
             <Modal
                 isOpen={showModal}
                 onClose={() => setShowModal(false)}
-                title={editingProvider ? "Edit Provider" : t("providers.add")}
+                title={
+                    editingProvider
+                        ? t("providers.editModalTitle")
+                        : t("providers.add")
+                }
                 maxWidth="600px"
             >
                 <form

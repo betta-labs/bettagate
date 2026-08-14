@@ -2,18 +2,18 @@
 
 import React, { useEffect, useState } from "react";
 import { api, APIKey } from "../../lib/api";
-import { Plus, KeyRound, Copy, Check, ShieldAlert, Trash2 } from "lucide-react";
+import { Plus, KeyRound, Copy, Check, Trash2 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
     PageHeader,
     Card,
-    Badge,
     Button,
     Modal,
     EmptyState,
     LoadingSpinner,
     useToast,
 } from "../../components/ui";
+import { DataTable, StatusPill } from "../../components/gateway";
 
 export default function APIKeysPage() {
     const { t } = useI18n();
@@ -244,98 +244,72 @@ export default function APIKeysPage() {
                 />
             ) : (
                 <Card style={{ padding: 0, overflow: "hidden" }}>
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>
-                                    {t("common.name")}
-                                </th>
-                                <th>
-                                    {t("apikeys.keyHint")}
-                                </th>
-                                <th>
-                                    {t("apikeys.monthlyBudget")}
-                                </th>
-                                <th>
-                                    {t("common.status")}
-                                </th>
-                                <th>
-                                    {t("apikeys.createdAt")}
-                                </th>
-                                <th>
-                                    {t("common.actions")}
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {keys.map((k) => (
-                                <tr
-                                    key={k.id}
-                                    style={{
-                                        borderBottom: "1px solid var(--border)",
-                                    }}
-                                >
-                                    <td
+                    <DataTable
+                        columns={[
+                            {
+                                key: "name",
+                                header: t("common.name"),
+                                render: (k: APIKey) => (
+                                    <div
                                         style={{
-                                            padding: "0.9rem 1.25rem",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            gap: "0.5rem",
                                             fontWeight: 600,
-                                            color: "var(--foreground)",
                                         }}
                                     >
-                                        <div
+                                        <KeyRound
                                             style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "0.5rem",
+                                                width: "16px",
+                                                height: "16px",
+                                                color: "var(--muted-foreground)",
                                             }}
-                                        >
-                                            <KeyRound
-                                                style={{
-                                                    width: "16px",
-                                                    height: "16px",
-                                                    color: "var(--muted-foreground)",
-                                                }}
-                                            />
-                                            <span>{k.name}</span>
-                                        </div>
-                                    </td>
-                                    <td
-                                        style={{
-                                            padding: "0.9rem 1.25rem",
-                                            fontFamily: "var(--font-mono)",
-                                            fontSize: "0.8rem",
-                                            color: "var(--muted-foreground)",
-                                        }}
-                                    >
-                                        {k.key_prefix}...
-                                        {k.key_hash
+                                        />
+                                        <span>{k.name}</span>
+                                    </div>
+                                ),
+                            },
+                            {
+                                key: "hint",
+                                header: t("apikeys.keyHint"),
+                                mono: true,
+                                render: (k: APIKey) =>
+                                    `${k.key_prefix}...${
+                                        k.key_hash
                                             ? k.key_hash.slice(-4)
-                                            : "****"}
-                                    </td>
-                                    <td
-                                        style={{
-                                            padding: "0.9rem 1.25rem",
-                                            color: "var(--muted-foreground)",
-                                        }}
+                                            : "****"
+                                    }`,
+                            },
+                            {
+                                key: "budget",
+                                header: t("apikeys.monthlyBudget"),
+                                render: (k: APIKey) =>
+                                    k.monthly_budget_usd
+                                        ? `$${k.monthly_budget_usd.toFixed(2)}/mo`
+                                        : t("apikeys.unlimited"),
+                            },
+                            {
+                                key: "status",
+                                header: t("common.status"),
+                                render: (k: APIKey) => (
+                                    <StatusPill
+                                        tone={
+                                            k.status === "active"
+                                                ? "success"
+                                                : "neutral"
+                                        }
+                                        dot={k.status === "active"}
                                     >
-                                        {k.monthly_budget_usd
-                                            ? `$${k.monthly_budget_usd.toFixed(2)}/mo`
-                                            : t("apikeys.unlimited")}
-                                    </td>
-                                    <td style={{ padding: "0.9rem 1.25rem" }}>
-                                        <Badge
-                                            variant={
-                                                k.status === "active"
-                                                    ? "active"
-                                                    : "disabled"
-                                            }
-                                        >
-                                            {k.status}
-                                        </Badge>
-                                    </td>
-                                    <td
+                                        {k.status}
+                                    </StatusPill>
+                                ),
+                            },
+                            {
+                                key: "created",
+                                header: t("apikeys.createdAt"),
+                                render: (k: APIKey) => (
+                                    <span
                                         style={{
-                                            padding: "0.9rem 1.25rem",
                                             color: "var(--muted-foreground)",
                                             fontSize: "0.8rem",
                                         }}
@@ -343,36 +317,37 @@ export default function APIKeysPage() {
                                         {new Date(
                                             k.created_at,
                                         ).toLocaleDateString()}
-                                    </td>
-                                    <td
-                                        style={{
-                                            padding: "0.9rem 1.25rem",
-                                            textAlign: "right",
-                                        }}
-                                    >
-                                        {k.status === "active" && (
-                                            <Button
-                                                variant="danger"
-                                                icon={
-                                                    <Trash2
-                                                        style={{
-                                                            width: "14px",
-                                                            height: "14px",
-                                                        }}
-                                                    />
-                                                }
-                                                onClick={() =>
-                                                    handleRevoke(k.id, k.name)
-                                                }
-                                            >
-                                                {t("apikeys.revoke")}
-                                            </Button>
-                                        )}
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                                    </span>
+                                ),
+                            },
+                            {
+                                key: "actions",
+                                header: t("common.actions"),
+                                align: "right",
+                                render: (k: APIKey) =>
+                                    k.status === "active" ? (
+                                        <Button
+                                            variant="danger"
+                                            icon={
+                                                <Trash2
+                                                    style={{
+                                                        width: "14px",
+                                                        height: "14px",
+                                                    }}
+                                                />
+                                            }
+                                            onClick={() =>
+                                                handleRevoke(k.id, k.name)
+                                            }
+                                        >
+                                            {t("apikeys.revoke")}
+                                        </Button>
+                                    ) : null,
+                            },
+                        ]}
+                        data={keys}
+                        rowKey={(k) => k.id}
+                    />
                 </Card>
             )}
 

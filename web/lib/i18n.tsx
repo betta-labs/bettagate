@@ -288,6 +288,10 @@ const en = {
   'providers.form.type': 'Type',
   'providers.form.baseUrl': 'Base URL',
   'providers.form.apiKey': 'API Key',
+  'providers.keyConfigured': 'Encrypted API Key',
+  'providers.noKey': 'No Key Configured',
+  'providers.edit': 'Edit',
+  'providers.editModalTitle': 'Edit Provider',
   // Usage
   'usage.title': 'Usage Telemetry & Audit Logs',
   'usage.subtitle': 'Enterprise request logging, token accounting, and privacy-first non-prompt auditing',
@@ -606,6 +610,10 @@ const zh: Record<string, string> = {
   'providers.form.type': '类型',
   'providers.form.baseUrl': 'Base URL',
   'providers.form.apiKey': 'API Key',
+  'providers.keyConfigured': '已配置加密密钥',
+  'providers.noKey': '未配置密钥',
+  'providers.edit': '编辑',
+  'providers.editModalTitle': '编辑 Provider',
   // Usage
   'usage.title': '用量遥测与审计日志',
   'usage.subtitle': '企业请求日志、Token 计量与隐私优先的审计',

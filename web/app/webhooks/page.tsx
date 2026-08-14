@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Bell, Plus, Trash2, CheckCircle2, Send, Lock } from "lucide-react";
+import { Plus, Trash2, Send, Lock } from "lucide-react";
 import { api, WebhookEndpoint } from "../../lib/api";
 import { useToast } from "../../components/ui";
 import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { DataTable, StatusPill } from "../../components/gateway";
 
 export default function WebhooksPage() {
     const { t } = useI18n();
@@ -177,193 +178,156 @@ export default function WebhooksPage() {
 
             {/* Endpoints Table */}
             <div className="panel" style={{ padding: 0, overflow: "hidden" }}>
-                <table className="data-table">
-                    <thead>
-                        <tr>
-                            <th>{t("common.name")}</th>
-                            <th>{t("webhooks.targetUrl")}</th>
-                            <th>{t("webhooks.security")}</th>
-                            <th>
-                                {t("webhooks.subscribedEvents")}
-                            </th>
-                            <th>{t("common.status")}</th>
-                            <th>
-                                {t("common.actions")}
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {loading ? (
-                            <tr>
-                                <td
-                                    colSpan={6}
-                                    style={{
-                                        padding: "2rem",
-                                        textAlign: "center",
-                                        color: "var(--muted-foreground)",
-                                    }}
-                                >
-                                    {t("common.loading")}
-                                </td>
-                            </tr>
-                        ) : endpoints.length === 0 ? (
-                            <tr>
-                                <td
-                                    colSpan={6}
-                                    style={{
-                                        padding: "2rem",
-                                        textAlign: "center",
-                                        color: "var(--muted-foreground)",
-                                    }}
-                                >
-                                    {t("webhooks.empty")}
-                                </td>
-                            </tr>
-                        ) : (
-                            endpoints.map((ep) => (
-                                <tr
-                                    key={ep.id}
-                                    style={{
-                                        borderBottom: "1px solid var(--border)",
-                                    }}
-                                >
-                                    <td
-                                        style={{
-                                            padding: "1rem",
-                                            fontWeight: 600,
-                                        }}
-                                    >
+                {loading ? (
+                    <p
+                        style={{
+                            color: "var(--muted-foreground)",
+                            padding: "2rem",
+                            textAlign: "center",
+                        }}
+                    >
+                        {t("common.loading")}
+                    </p>
+                ) : endpoints.length === 0 ? (
+                    <p
+                        style={{
+                            color: "var(--muted-foreground)",
+                            padding: "2rem",
+                            textAlign: "center",
+                        }}
+                    >
+                        {t("webhooks.empty")}
+                    </p>
+                ) : (
+                    <DataTable
+                        columns={[
+                            {
+                                key: "name",
+                                header: t("common.name"),
+                                render: (ep: WebhookEndpoint) => (
+                                    <span style={{ fontWeight: 600 }}>
                                         {ep.name}
-                                    </td>
-                                    <td
-                                        style={{
-                                            padding: "1rem",
-                                            color: "var(--muted-foreground)",
-                                            fontFamily: "var(--font-mono)",
-                                            fontSize: "0.8rem",
-                                        }}
-                                    >
-                                        {ep.url}
-                                    </td>
-                                    <td style={{ padding: "1rem" }}>
-                                        {ep.secret ? (
-                                            <span
+                                    </span>
+                                ),
+                            },
+                            {
+                                key: "url",
+                                header: t("webhooks.targetUrl"),
+                                mono: true,
+                                render: (ep: WebhookEndpoint) => ep.url,
+                            },
+                            {
+                                key: "security",
+                                header: t("webhooks.security"),
+                                render: (ep: WebhookEndpoint) =>
+                                    ep.secret ? (
+                                        <span
+                                            style={{
+                                                display: "flex",
+                                                alignItems: "center",
+                                                gap: "0.25rem",
+                                                color: "var(--accent)",
+                                                fontSize: "0.75rem",
+                                            }}
+                                        >
+                                            <Lock
                                                 style={{
-                                                    display: "flex",
-                                                    alignItems: "center",
-                                                    gap: "0.25rem",
-                                                    color: "var(--accent)",
-                                                    fontSize: "0.75rem",
+                                                    width: "12px",
+                                                    height: "12px",
                                                 }}
-                                            >
-                                                <Lock
-                                                    style={{
-                                                        width: "12px",
-                                                        height: "12px",
-                                                    }}
-                                                />{" "}
-                                                {t("webhooks.hmacSigned")}
-                                            </span>
-                                        ) : (
-                                            <span
-                                                style={{
-                                                    color: "var(--muted-foreground)",
-                                                    fontSize: "0.75rem",
-                                                }}
-                                            >
-                                                {t("webhooks.standardHttp")}
-                                            </span>
-                                        )}
-                                    </td>
-                                    <td
+                                            />{" "}
+                                            {t("webhooks.hmacSigned")}
+                                        </span>
+                                    ) : (
+                                        <span
+                                            style={{
+                                                color: "var(--muted-foreground)",
+                                                fontSize: "0.75rem",
+                                            }}
+                                        >
+                                            {t("webhooks.standardHttp")}
+                                        </span>
+                                    ),
+                            },
+                            {
+                                key: "events",
+                                header: t("webhooks.subscribedEvents"),
+                                render: (ep: WebhookEndpoint) => (
+                                    <span
                                         style={{
-                                            padding: "1rem",
                                             color: "var(--muted-foreground)",
                                             fontSize: "0.8rem",
                                         }}
                                     >
                                         {ep.events.join(", ")}
-                                    </td>
-                                    <td style={{ padding: "1rem" }}>
-                                        <span
-                                            style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                gap: "0.35rem",
-                                                color: "var(--success)",
-                                                fontSize: "0.75rem",
-                                            }}
-                                        >
-                                            <CheckCircle2
-                                                style={{
-                                                    width: "14px",
-                                                    height: "14px",
-                                                }}
-                                            />{" "}
-                                            {t("common.active")}
-                                        </span>
-                                    </td>
-                                    <td
+                                    </span>
+                                ),
+                            },
+                            {
+                                key: "status",
+                                header: t("common.status"),
+                                render: () => (
+                                    <StatusPill tone="success" dot>
+                                        {t("common.active")}
+                                    </StatusPill>
+                                ),
+                            },
+                            {
+                                key: "actions",
+                                header: t("common.actions"),
+                                align: "right",
+                                render: (ep: WebhookEndpoint) => (
+                                    <div
                                         style={{
-                                            padding: "1rem",
-                                            textAlign: "right",
+                                            display: "flex",
+                                            alignItems: "center",
+                                            justifyContent: "flex-end",
+                                            gap: "0.5rem",
                                         }}
                                     >
-                                        <div
+                                        <button
+                                            onClick={() =>
+                                                handleTest(ep.url, ep.secret)
+                                            }
+                                            className="btn btn-secondary"
                                             style={{
-                                                display: "flex",
-                                                alignItems: "center",
-                                                justifyContent: "flex-end",
-                                                gap: "0.5rem",
+                                                padding: "0.3rem 0.6rem",
+                                                fontSize: "0.75rem",
+                                            }}
+                                            title={t("webhooks.sendTest")}
+                                        >
+                                            <Send
+                                                style={{
+                                                    width: "12px",
+                                                    height: "12px",
+                                                }}
+                                            />{" "}
+                                            {t("webhooks.test")}
+                                        </button>
+                                        <button
+                                            onClick={() => handleDelete(ep.id)}
+                                            style={{
+                                                background: "none",
+                                                border: "none",
+                                                color: "var(--danger)",
+                                                cursor: "pointer",
                                             }}
                                         >
-                                            <button
-                                                onClick={() =>
-                                                    handleTest(
-                                                        ep.url,
-                                                        ep.secret,
-                                                    )
-                                                }
-                                                className="btn btn-secondary"
+                                            <Trash2
                                                 style={{
-                                                    padding: "0.3rem 0.6rem",
-                                                    fontSize: "0.75rem",
+                                                    width: "16px",
+                                                    height: "16px",
                                                 }}
-                                                title={t("webhooks.sendTest")}
-                                            >
-                                                <Send
-                                                    style={{
-                                                        width: "12px",
-                                                        height: "12px",
-                                                    }}
-                                                />{" "}
-                                                {t("webhooks.test")}
-                                            </button>
-                                            <button
-                                                onClick={() =>
-                                                    handleDelete(ep.id)
-                                                }
-                                                style={{
-                                                    background: "none",
-                                                    border: "none",
-                                                    color: "var(--danger)",
-                                                    cursor: "pointer",
-                                                }}
-                                            >
-                                                <Trash2
-                                                    style={{
-                                                        width: "16px",
-                                                        height: "16px",
-                                                    }}
-                                                />
-                                            </button>
-                                        </div>
-                                    </td>
-                                </tr>
-                            ))
-                        )}
-                    </tbody>
-                </table>
+                                            />
+                                        </button>
+                                    </div>
+                                ),
+                            },
+                        ]}
+                        data={endpoints}
+                        rowKey={(ep) => ep.id}
+                    />
+                )}
             </div>
         </div>
     );
