@@ -283,7 +283,7 @@ export default function UsagePage() {
                                                 marginLeft: "0.5rem",
                                             }}
                                         >
-                                            ({evt.total_tokens} total)
+                                            ({evt.total_tokens} {t("usage.totalLabel")})
                                         </span>
                                     </td>
                                     <td

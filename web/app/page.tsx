@@ -135,7 +135,7 @@ export default function OverviewPage() {
             <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--foreground)' }}>{t('overview.onboarding.title')}</h3>
             <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)', marginTop: '0.15rem' }}>{t('overview.onboarding.subtitle')}</p>
           </div>
-          <span className="badge badge-active" style={{ fontSize: '0.7rem' }}>v0.1 Production Ready</span>
+          <span className="badge badge-active" style={{ fontSize: '0.7rem' }}>{t('overview.productionReady')}</span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.85rem' }}>
           <a href="/providers" style={{ textDecoration: 'none', color: 'inherit' }}>
@@ -180,7 +180,7 @@ export default function OverviewPage() {
               {t('overview.playground.subtitle')}
             </p>
           </div>
-          <span className="badge badge-active">Live Interactive</span>
+          <span className="badge badge-active">{t('overview.liveInteractive')}</span>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
@@ -243,7 +243,7 @@ export default function OverviewPage() {
           <div className="well" style={{ padding: '1rem', background: 'var(--terminal)', borderColor: 'var(--border-strong)', display: 'flex', flexDirection: 'column' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', borderBottom: '1px solid var(--border)', paddingBottom: '0.4rem' }}>
               <span style={{ fontSize: '0.75rem', fontFamily: 'var(--font-mono)', color: 'var(--muted-foreground)' }}>
-                RESPONSE STATUS: {testStatus || 'READY'}
+                {t('overview.responseStatus')}: {testStatus || 'READY'}
               </span>
               {testLatency > 0 && <span style={{ fontSize: '0.75rem', color: 'var(--success)', fontWeight: 600 }}>{testLatency} ms</span>}
             </div>
@@ -277,12 +277,12 @@ export default function OverviewPage() {
         {/* Provider Status Board */}
         <div className="panel">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>Upstream Providers Status</h3>
-            <span style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)' }}>3-State Circuit Breaker Enabled</span>
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>{t('overview.upstreamStatus')}</h3>
+            <span style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)' }}>{t('overview.circuitBreaker')}</span>
           </div>
           {providers.length === 0 ? (
             <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem 0' }}>
-              No provider nodes registered yet.
+              {t('overview.noProviders')}
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -370,7 +370,7 @@ export default function OverviewPage() {
           </div>
           {recentEvents.length === 0 ? (
             <p style={{ color: 'var(--muted-foreground)', fontSize: '0.875rem', textAlign: 'center', padding: '2rem 0' }}>
-              No request events recorded yet. Send a request to <code>:8080/v1/chat/completions</code>.
+              {t('overview.noEvents')} <code>:8080/v1/chat/completions</code>.
             </p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
