@@ -30,7 +30,7 @@ export default function OverviewPage() {
   const [testOutput, setTestOutput] = useState('');
 
   const loadData = async (isManual = false) => {
-    setLoading(true);
+    if (isManual) setLoading(true);
     try {
       const [sumRes, provRes, logsRes, tsRes, keysRes, modelsRes] = await Promise.all([
         api.getUsageSummary().catch(() => null),
@@ -46,8 +46,9 @@ export default function OverviewPage() {
       setTimeseries(tsRes);
       setApiKeys(keysRes);
       setModels(modelsRes);
-      if (keysRes.length > 0 && !testApiKey) {
-        setTestApiKey(keysRes[0].raw_key || keysRes[0].masked_key || '');
+      if (!testApiKey) {
+        const withRaw = keysRes.find((k) => k.raw_key);
+        if (withRaw?.raw_key) setTestApiKey(withRaw.raw_key);
       }
       if (modelsRes.length > 0 && !testModel) {
         setTestModel(modelsRes[0].provider_model_id || '');
@@ -61,7 +62,7 @@ export default function OverviewPage() {
         toast.error('Failed to load data');
       }
     } finally {
-      setLoading(false);
+      if (isManual) setLoading(false);
     }
   };
 
@@ -88,8 +89,9 @@ export default function OverviewPage() {
       const elapsed = Date.now() - startTime;
       setTestLatency(elapsed);
       setTestStatus(`${res.status} ${res.statusText}`);
-      const data = await res.json();
-      setTestOutput(JSON.stringify(data, null, 2));
+      const ct = res.headers.get('content-type') || '';
+      const body = ct.includes('application/json') ? await res.json() : await res.text();
+      setTestOutput(typeof body === 'string' ? body : JSON.stringify(body, null, 2));
     } catch (err: any) {
       const elapsed = Date.now() - startTime;
       setTestLatency(elapsed);
@@ -102,7 +104,7 @@ export default function OverviewPage() {
   };
 
   useEffect(() => {
-    loadData();
+    loadData(true);
     const timer = setInterval(() => loadData(false), 10000);
     return () => clearInterval(timer);
   }, []);
@@ -111,6 +113,7 @@ export default function OverviewPage() {
   const totalTokens = summary?.total_tokens || 0;
   const totalCost = summary?.total_cost || 0;
   const activeProvidersCount = providers.filter((p) => p.status === 'active').length;
+  const usableKeys = apiKeys.filter((k) => k.raw_key);
 
   return (
     <div>
@@ -185,10 +188,10 @@ export default function OverviewPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <div>
               <label className="form-label">{t('overview.playground.selectKey')}</label>
-              {apiKeys.length > 0 ? (
+              {usableKeys.length > 0 ? (
                 <select className="form-select" value={testApiKey} onChange={(e) => setTestApiKey(e.target.value)}>
-                  {apiKeys.map((k) => (
-                    <option key={k.id} value={k.raw_key || k.masked_key}>
+                  {usableKeys.map((k) => (
+                    <option key={k.id} value={k.raw_key}>
                       {k.name} ({k.key_prefix}...)
                     </option>
                   ))}
@@ -253,14 +256,14 @@ export default function OverviewPage() {
 
       {/* Metric Cards Grid — one panel, divide-x */}
       <Panel style={{ padding: 0, marginBottom: '1.5rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)' }}>
-          <div style={{ padding: '1.1rem 1.25rem', borderRight: '1px solid var(--border)' }}>
+        <div className="metric-grid">
+          <div style={{ padding: '1.1rem 1.25rem' }}>
             <Metric label={t('overview.totalRequests')} value={totalRequests.toLocaleString()} />
           </div>
-          <div style={{ padding: '1.1rem 1.25rem', borderRight: '1px solid var(--border)' }}>
+          <div style={{ padding: '1.1rem 1.25rem' }}>
             <Metric label={t('overview.activeProviders')} value={activeProvidersCount} footnote={`/ ${providers.length}`} />
           </div>
-          <div style={{ padding: '1.1rem 1.25rem', borderRight: '1px solid var(--border)' }}>
+          <div style={{ padding: '1.1rem 1.25rem' }}>
             <Metric label={t('overview.tokens')} value={`${(totalTokens / 1000).toFixed(1)}k`} footnote={`${(summary?.total_prompt_tokens || 0).toLocaleString()} prompt`} />
           </div>
           <div style={{ padding: '1.1rem 1.25rem' }}>

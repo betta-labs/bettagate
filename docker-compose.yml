@@ -49,6 +49,7 @@ services:
       - "3000:3000"
     environment:
       ADMIN_API_SERVER: http://gateway:8081
+      DATA_PLANE_SERVER: http://gateway:8080
       NEXT_PUBLIC_ADMIN_API: /api/v1
     depends_on:
       - gateway
