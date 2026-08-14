@@ -4,9 +4,11 @@ import React, { useEffect, useState } from "react";
 import { Bell, Plus, Trash2, CheckCircle2, Send, Lock } from "lucide-react";
 import { api, WebhookEndpoint } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function WebhooksPage() {
+    const { t } = useI18n();
     const [endpoints, setEndpoints] = useState<WebhookEndpoint[]>([]);
     const [loading, setLoading] = useState(true);
     const toast = useToast();
@@ -34,7 +36,7 @@ export default function WebhooksPage() {
 
         try {
             await api.createWebhook({ name, url, secret, events: ["*"] });
-            toast.success("Webhook created successfully");
+            toast.success(t("webhooks.created"));
             setName("");
             setUrl("");
             setSecret("");
@@ -46,24 +48,22 @@ export default function WebhooksPage() {
 
     const handleDelete = async (id: string) => {
         if (
-            !window.confirm(
-                "Delete this webhook endpoint? This cannot be undone.",
-            )
+            !window.confirm(t("webhooks.deleteConfirm"))
         )
             return;
         try {
             await api.deleteWebhook(id);
-            toast.success("Deleted successfully");
+            toast.success(t("common.deleted"));
             loadEndpoints();
         } catch (err: any) {
-            toast.error(err.message || "Delete failed");
+            toast.error(err.message || t("common.deleteFailed"));
         }
     };
 
     const handleTest = async (epUrl: string, epSecret?: string) => {
         try {
             const res = await api.testWebhook({ url: epUrl, secret: epSecret });
-            toast.success(`Test Event Dispatched to ${res.url}`);
+            toast.success(`${t("webhooks.testDispatched")} ${res.url}`);
         } catch (err: any) {
             toast.error(err.message);
         }
@@ -72,8 +72,8 @@ export default function WebhooksPage() {
     return (
         <div>
             <PageHeader
-                title="Webhook Notifications"
-                subtitle="Configure real-time Webhook endpoints for circuit breaker trips, budget alerts, and guardrail blocks."
+                title={t("webhooks.title")}
+                subtitle={t("webhooks.subtitle")}
             />
 
             {/* Create Webhook Endpoint Form */}
@@ -88,8 +88,8 @@ export default function WebhooksPage() {
                         gap: "0.5rem",
                     }}
                 >
-                    <Plus style={{ width: "18px", height: "18px" }} /> Add
-                    Webhook Endpoint
+                    <Plus style={{ width: "18px", height: "18px" }} />{" "}
+                    {t("webhooks.add")}
                 </h2>
                 <form
                     onSubmit={handleCreate}
@@ -108,12 +108,12 @@ export default function WebhooksPage() {
                                 marginBottom: "0.25rem",
                             }}
                         >
-                            Endpoint Name
+                            {t("webhooks.name")}
                         </label>
                         <input
                             className="input-field"
                             type="text"
-                            placeholder="e.g. Slack Alert Channel"
+                            placeholder={t("webhooks.namePlaceholder")}
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             required
@@ -129,7 +129,7 @@ export default function WebhooksPage() {
                                 marginBottom: "0.25rem",
                             }}
                         >
-                            Payload Target URL
+                            {t("webhooks.payloadUrl")}
                         </label>
                         <input
                             className="input-field"
@@ -150,7 +150,7 @@ export default function WebhooksPage() {
                                 marginBottom: "0.25rem",
                             }}
                         >
-                            HMAC Secret Key (Optional)
+                            {t("webhooks.secretKey")}
                         </label>
                         <input
                             className="input-field"
@@ -169,7 +169,7 @@ export default function WebhooksPage() {
                         }}
                     >
                         <button className="btn btn-primary" type="submit">
-                            Register Endpoint
+                            {t("webhooks.register")}
                         </button>
                     </div>
                 </form>
@@ -180,15 +180,15 @@ export default function WebhooksPage() {
                 <table className="data-table">
                     <thead>
                         <tr>
-                            <th>Name</th>
-                            <th>Target URL</th>
-                            <th>Security</th>
+                            <th>{t("common.name")}</th>
+                            <th>{t("webhooks.targetUrl")}</th>
+                            <th>{t("webhooks.security")}</th>
                             <th>
-                                Subscribed Events
+                                {t("webhooks.subscribedEvents")}
                             </th>
-                            <th>Status</th>
+                            <th>{t("common.status")}</th>
                             <th>
-                                Actions
+                                {t("common.actions")}
                             </th>
                         </tr>
                     </thead>
@@ -203,7 +203,7 @@ export default function WebhooksPage() {
                                         color: "var(--muted-foreground)",
                                     }}
                                 >
-                                    Loading endpoints...
+                                    {t("common.loading")}
                                 </td>
                             </tr>
                         ) : endpoints.length === 0 ? (
@@ -216,7 +216,7 @@ export default function WebhooksPage() {
                                         color: "var(--muted-foreground)",
                                     }}
                                 >
-                                    No Webhook endpoints registered yet.
+                                    {t("webhooks.empty")}
                                 </td>
                             </tr>
                         ) : (
@@ -262,7 +262,7 @@ export default function WebhooksPage() {
                                                         height: "12px",
                                                     }}
                                                 />{" "}
-                                                HMAC Signed
+                                                {t("webhooks.hmacSigned")}
                                             </span>
                                         ) : (
                                             <span
@@ -271,7 +271,7 @@ export default function WebhooksPage() {
                                                     fontSize: "0.75rem",
                                                 }}
                                             >
-                                                Standard HTTP
+                                                {t("webhooks.standardHttp")}
                                             </span>
                                         )}
                                     </td>
@@ -300,7 +300,7 @@ export default function WebhooksPage() {
                                                     height: "14px",
                                                 }}
                                             />{" "}
-                                            Active
+                                            {t("common.active")}
                                         </span>
                                     </td>
                                     <td
@@ -329,7 +329,7 @@ export default function WebhooksPage() {
                                                     padding: "0.3rem 0.6rem",
                                                     fontSize: "0.75rem",
                                                 }}
-                                                title="Send Test Payload"
+                                                title={t("webhooks.sendTest")}
                                             >
                                                 <Send
                                                     style={{
@@ -337,7 +337,7 @@ export default function WebhooksPage() {
                                                         height: "12px",
                                                     }}
                                                 />{" "}
-                                                Test
+                                                {t("webhooks.test")}
                                             </button>
                                             <button
                                                 onClick={() =>

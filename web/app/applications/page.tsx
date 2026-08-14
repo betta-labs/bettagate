@@ -4,9 +4,11 @@ import React, { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { api, Application } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function ApplicationsPage() {
+    const { t } = useI18n();
     const [apps, setApps] = useState<Application[]>([]);
     const [name, setName] = useState("");
     const [type, setType] = useState("");
@@ -40,7 +42,7 @@ export default function ApplicationsPage() {
                 ...(description ? { description } : {}),
                 ...(budget ? { monthly_budget_usd: parseFloat(budget) } : {}),
             });
-            toast.success("Application created successfully");
+            toast.success(t("applications.created"));
             setName("");
             setType("");
             setDescription("");
@@ -54,8 +56,8 @@ export default function ApplicationsPage() {
     return (
         <div>
             <PageHeader
-                title="Applications"
-                subtitle="Logical consumers (CLI, IDE, backend, agent) for per-app cost attribution and budgets."
+                title={t("applications.title")}
+                subtitle={t("applications.subtitle")}
             />
 
             <div
@@ -73,7 +75,7 @@ export default function ApplicationsPage() {
                             marginBottom: "1rem",
                         }}
                     >
-                        Create Application
+                        {t("applications.create")}
                     </p>
                     <form
                         onSubmit={handleCreate}
@@ -85,20 +87,20 @@ export default function ApplicationsPage() {
                     >
                         <input
                             className="form-input"
-                            placeholder="Name (e.g. Claude Code)"
+                            placeholder={t("applications.namePlaceholder")}
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             required
                         />
                         <input
                             className="form-input"
-                            placeholder="Type (cli / ide / backend / agent)"
+                            placeholder={t("applications.typePlaceholder")}
                             value={type}
                             onChange={(e) => setType(e.target.value)}
                         />
                         <input
                             className="form-input"
-                            placeholder="Description"
+                            placeholder={t("common.description")}
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                         />
@@ -107,7 +109,7 @@ export default function ApplicationsPage() {
                             type="number"
                             min="0"
                             step="any"
-                            placeholder="Monthly budget USD (optional)"
+                            placeholder={t("applications.budgetPlaceholder")}
                             value={budget}
                             onChange={(e) => setBudget(e.target.value)}
                         />
@@ -122,7 +124,7 @@ export default function ApplicationsPage() {
                             }}
                         >
                             <Plus style={{ width: "14px", height: "14px" }} />{" "}
-                            Create
+                            {t("common.create")}
                         </button>
                     </form>
                 </div>
@@ -135,15 +137,15 @@ export default function ApplicationsPage() {
                             marginBottom: "1rem",
                         }}
                     >
-                        Applications ({apps.length})
+                        {t("applications.listTitle")} ({apps.length})
                     </p>
                     {loading ? (
                         <p style={{ color: "var(--muted-foreground)" }}>
-                            Loading…
+                            {t("common.loading")}
                         </p>
                     ) : apps.length === 0 ? (
                         <p style={{ color: "var(--muted-foreground)" }}>
-                            No applications yet.
+                            {t("applications.empty")}
                         </p>
                     ) : (
                         apps.map((a) => (
@@ -168,7 +170,7 @@ export default function ApplicationsPage() {
                                         {a.type || "app"} ·{" "}
                                         {a.monthly_budget_usd
                                             ? `$${a.monthly_budget_usd}/mo`
-                                            : "no budget"}{" "}
+                                            : t("applications.noBudget")}{" "}
                                         · {a.status}
                                     </p>
                                 </div>
@@ -176,21 +178,19 @@ export default function ApplicationsPage() {
                                     onClick={() => {
                                         if (
                                             !window.confirm(
-                                                `Delete application "${a.name}"? This cannot be undone.`,
+                                                t("applications.deleteConfirm").replace("{name}", a.name),
                                             )
                                         )
                                             return;
                                         api.deleteApplication(a.id)
                                             .then(() => {
-                                                toast.success(
-                                                    "Deleted successfully",
-                                                );
+                                                toast.success(t("common.deleted"));
                                                 load();
                                             })
                                             .catch((err: any) =>
                                                 toast.error(
                                                     err.message ||
-                                                        "Delete failed",
+                                                        t("common.deleteFailed"),
                                                 ),
                                             );
                                     }}

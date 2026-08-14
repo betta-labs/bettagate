@@ -4,9 +4,11 @@ import React, { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { api, Project } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function ProjectsPage() {
+    const { t } = useI18n();
     const [projects, setProjects] = useState<Project[]>([]);
     const [name, setName] = useState("");
     const [type, setType] = useState("");
@@ -38,7 +40,7 @@ export default function ProjectsPage() {
                 ...(type ? { type } : {}),
                 ...(description ? { description } : {}),
             });
-            toast.success("Project created successfully");
+            toast.success(t("projects.created"));
             setName("");
             setType("");
             setDescription("");
@@ -51,14 +53,8 @@ export default function ProjectsPage() {
     return (
         <div>
             <PageHeader
-                title="Projects"
-                subtitle={
-                    <>
-                        Team-level grouping of API keys for per-project cost
-                        attribution. Bind keys via <code>project_id</code> on
-                        the API Keys page.
-                    </>
-                }
+                title={t("projects.title")}
+                subtitle={t("projects.subtitle")}
             />
 
             <div
@@ -77,7 +73,7 @@ export default function ProjectsPage() {
                             marginBottom: "1rem",
                         }}
                     >
-                        Create Project
+                        {t("projects.create")}
                     </p>
                     <form
                         onSubmit={handleCreate}
@@ -89,20 +85,20 @@ export default function ProjectsPage() {
                     >
                         <input
                             className="form-input"
-                            placeholder="Name (e.g. search-team)"
+                            placeholder={t("projects.namePlaceholder")}
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             required
                         />
                         <input
                             className="form-input"
-                            placeholder="Type (optional)"
+                            placeholder={t("projects.typePlaceholder")}
                             value={type}
                             onChange={(e) => setType(e.target.value)}
                         />
                         <input
                             className="form-input"
-                            placeholder="Description"
+                            placeholder={t("common.description")}
                             value={description}
                             onChange={(e) => setDescription(e.target.value)}
                         />
@@ -117,7 +113,7 @@ export default function ProjectsPage() {
                             }}
                         >
                             <Plus style={{ width: "14px", height: "14px" }} />{" "}
-                            Create
+                            {t("common.create")}
                         </button>
                     </form>
                 </div>
@@ -167,21 +163,19 @@ export default function ProjectsPage() {
                                     onClick={() => {
                                         if (
                                             !window.confirm(
-                                                `Delete project "${p.name}"? This cannot be undone.`,
+                                                t("projects.deleteConfirm").replace("{name}", p.name),
                                             )
                                         )
                                             return;
                                         api.deleteProject(p.id)
                                             .then(() => {
-                                                toast.success(
-                                                    "Deleted successfully",
-                                                );
+                                                toast.success(t("common.deleted"));
                                                 load();
                                             })
                                             .catch((err: any) =>
                                                 toast.error(
                                                     err.message ||
-                                                        "Delete failed",
+                                                        t("common.deleteFailed"),
                                                 ),
                                             );
                                     }}
