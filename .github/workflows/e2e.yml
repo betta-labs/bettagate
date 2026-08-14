@@ -10,6 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Start BettaGate stack
         run: docker compose up -d --build
       - name: Wait for gateway health
@@ -21,6 +25,13 @@ jobs:
           echo "gateway did not become healthy"; exit 1
       - name: Run backend tests (incl. E2E)
         run: go test ./...
+      - name: Verify web console responds
+        run: |
+          for i in $(seq 1 15); do
+            if curl -fsS http://localhost:3000/ >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          echo "web console did not become ready"; exit 1
       - name: Shutdown
         if: always()
         run: docker compose down -v
