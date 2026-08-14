@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -30,7 +29,6 @@ import (
 	"github.com/betta-labs/bettagate/internal/provider"
 	"github.com/betta-labs/bettagate/internal/provider/openai"
 	_ "github.com/betta-labs/bettagate/internal/provider/register" // wire all provider constructors
-	repoPostgres "github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/betta-labs/bettagate/internal/routing"
 	serverHandler "github.com/betta-labs/bettagate/internal/server/handler"
 	"github.com/betta-labs/bettagate/internal/webhook"
@@ -68,60 +66,33 @@ func New(cfg *config.Config) (*App, error) {
 	metrics := observability.DefaultMetrics()
 	usageChan := make(chan *domainUsage.UsageEvent, 2048)
 
-	// --- Database ---
-	var dbPool *pgxpool.Pool
-	if cfg.Database.URL != "" {
-		poolCfg, parseErr := pgxpool.ParseConfig(cfg.Database.URL)
-		if parseErr == nil {
-			poolCfg.MaxConns = int32(cfg.Database.MaxOpenConns)
-			poolCfg.MinConns = int32(cfg.Database.MaxIdleConns)
-			pool, connErr := pgxpool.NewWithConfig(context.Background(), poolCfg)
-			if connErr == nil {
-				dbPool = pool
-				log.Info("postgres database pool connected")
-			} else {
-				log.Warn("postgres database connection failed, running without DB", logger.Err(connErr))
-			}
-		}
+	// --- Database (fail-fast in production/staging) ---
+	dbPool, err := openDatabase(context.Background(), cfg, log)
+	if err != nil {
+		return nil, err
 	}
 
 	// --- Repositories ---
-	var apikeyRepo *repoPostgres.APIKeyRepository
-	var providerRepo *repoPostgres.ProviderRepository
-	var routingRepo *repoPostgres.RoutingRepository
-	var usageRepo *repoPostgres.UsageRepository
-	var modelRepo *repoPostgres.ModelRepository
-	var userRepo *repoPostgres.UserRepository
-	var applicationRepo *repoPostgres.ApplicationRepository
-	var guardrailRepo *repoPostgres.GuardrailRepository
-	var webhookRepo *repoPostgres.WebhookRepository
-	var budgetRepo *repoPostgres.BudgetRepository
-	var auditRepo *repoPostgres.AdminEventRepository
-	var promptRepo *repoPostgres.PromptRepository
-	var projectRepo *repoPostgres.ProjectRepository
-	var modelpriceRepo *repoPostgres.ModelPriceRepository
-	var requestAuditRepo *repoPostgres.RequestAuditRepository
+	repos := newRepositories(dbPool, cfg.Security.MasterSecret)
+	apikeyRepo := repos.APIKey
+	providerRepo := repos.Provider
+	routingRepo := repos.Routing
+	usageRepo := repos.Usage
+	modelRepo := repos.Model
+	userRepo := repos.User
+	applicationRepo := repos.Application
+	guardrailRepo := repos.Guardrail
+	webhookRepo := repos.Webhook
+	budgetRepo := repos.Budget
+	auditRepo := repos.Audit
+	promptRepo := repos.Prompt
+	projectRepo := repos.Project
+	modelpriceRepo := repos.ModelPrice
+	requestAuditRepo := repos.RequestAudit
 
 	webhookDispatcher := webhook.NewAsyncDispatcher()
 
 	if dbPool != nil {
-		runAutoMigrations(context.Background(), dbPool, log)
-		apikeyRepo = repoPostgres.NewAPIKeyRepository(dbPool)
-		providerRepo = repoPostgres.NewProviderRepository(dbPool, cfg.Security.MasterSecret)
-		routingRepo = repoPostgres.NewRoutingRepository(dbPool)
-		usageRepo = repoPostgres.NewUsageRepository(dbPool)
-		modelRepo = repoPostgres.NewModelRepository(dbPool)
-		userRepo = repoPostgres.NewUserRepository(dbPool)
-		applicationRepo = repoPostgres.NewApplicationRepository(dbPool)
-		guardrailRepo = repoPostgres.NewGuardrailRepository(dbPool)
-		webhookRepo = repoPostgres.NewWebhookRepository(dbPool)
-		budgetRepo = repoPostgres.NewBudgetRepository(dbPool)
-		auditRepo = repoPostgres.NewAdminEventRepository(dbPool)
-		promptRepo = repoPostgres.NewPromptRepository(dbPool)
-		projectRepo = repoPostgres.NewProjectRepository(dbPool)
-		modelpriceRepo = repoPostgres.NewModelPriceRepository(dbPool)
-		requestAuditRepo = repoPostgres.NewRequestAuditRepository(dbPool)
-
 		eps, _ := webhookRepo.ListAll(context.Background())
 		for _, ep := range eps {
 			webhookDispatcher.RegisterEndpoint(ep)
@@ -366,9 +337,6 @@ func New(cfg *config.Config) (*App, error) {
 		}
 	}
 
-	// Multi-instance routing hot-reload (PG LISTEN/NOTIFY).
-	startRoutingWatcher(context.Background(), dbPool, routingRepo, resolver, log)
-
 	// Data retention / GDPR cleanup (BG_RETENTION_DAYS, 0 = disabled).
 	if days, err := strconv.Atoi(os.Getenv("BG_RETENTION_DAYS")); err == nil && days > 0 {
 		startRetentionJob(context.Background(), usageRepo, auditRepo, days, log)
@@ -447,7 +415,7 @@ func New(cfg *config.Config) (*App, error) {
 	if apikeyRepo != nil {
 		authMiddleware = gwMiddleware.AuthMiddleware(apikeyRepo.GetByHash)
 	} else {
-		log.Warn("running WITHOUT auth middleware — no database configured (dev mode only)")
+		log.Warn("DEGRADED MODE: running WITHOUT API-key auth middleware (no database) — development only; never use in production")
 		authMiddleware = func(next http.Handler) http.Handler { return next }
 	}
 
@@ -598,7 +566,27 @@ func New(cfg *config.Config) (*App, error) {
 	})
 	dataRouter.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok","version":"0.1.0"}`))
+		status, dbStatus := "ok", "connected"
+		if dbPool == nil {
+			status, dbStatus = "degraded", "unavailable"
+		}
+		_, _ = fmt.Fprintf(w, `{"status":%q,"version":"0.1.0","database":%q}`, status, dbStatus)
+	})
+	dataRouter.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if dbPool == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"not_ready","database":"unavailable"}`))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := dbPool.Ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"not_ready","database":"ping_failed"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"ready","database":"connected"}`))
 	})
 	dataRouter.Post("/v1/chat/completions", chatHandler.ChatCompletions)
 	dataRouter.Post("/v1/embeddings", chatHandler.Embeddings)
@@ -652,7 +640,27 @@ func New(cfg *config.Config) (*App, error) {
 
 	adminRouter.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok","version":"0.1.0"}`))
+		status, dbStatus := "ok", "connected"
+		if dbPool == nil {
+			status, dbStatus = "degraded", "unavailable"
+		}
+		_, _ = fmt.Fprintf(w, `{"status":%q,"version":"0.1.0","database":%q}`, status, dbStatus)
+	})
+	adminRouter.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if dbPool == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"not_ready","database":"unavailable"}`))
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := dbPool.Ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"not_ready","database":"ping_failed"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"ready","database":"connected"}`))
 	})
 	adminRouter.Get("/metrics", metrics.HTTPHandler())
 
@@ -705,7 +713,7 @@ func New(cfg *config.Config) (*App, error) {
 			routingH := serverHandler.NewRoutingHandler(routingRepo, resolver)
 			usageH := serverHandler.NewUsageHandler(usageRepo)
 			modelH := serverHandler.NewModelHandler(modelRepo)
-			orgH := serverHandler.NewOrganizationHandler(repoPostgres.NewOrganizationRepository(dbPool))
+			orgH := serverHandler.NewOrganizationHandler(repos.Organization)
 			appH := serverHandler.NewApplicationHandler(applicationRepo)
 			memberH := serverHandler.NewMemberHandler(userRepo, func(ctx context.Context, userID, orgID string) (bool, error) {
 				if userRepo == nil {
@@ -914,30 +922,4 @@ func (a *App) Run() error {
 		}
 		return nil
 	}
-}
-
-func runAutoMigrations(ctx context.Context, pool *pgxpool.Pool, log *logger.Logger) {
-	migrationFiles := []string{
-		"migrations/000001_init.up.sql",
-	}
-
-	for _, file := range migrationFiles {
-		content, err := os.ReadFile(file)
-		if err != nil {
-			content, err = os.ReadFile("/app/" + file)
-			if err != nil {
-				continue
-			}
-		}
-
-		sqlStr := strings.ReplaceAll(string(content), "-- +goose Up", "")
-		if _, err := pool.Exec(ctx, sqlStr); err != nil {
-			log.Warn("auto migration statement result", logger.String("file", file), logger.Err(err))
-		} else {
-			log.Info("auto migration applied successfully", logger.String("file", file))
-		}
-	}
-
-	// Auto-ensure UNIQUE constraint on provider_credentials(provider_id) for ON CONFLICT upsert
-	_, _ = pool.Exec(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS provider_credentials_provider_id_key ON provider_credentials (provider_id)`)
 }
