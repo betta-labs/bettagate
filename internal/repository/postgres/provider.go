@@ -127,7 +127,7 @@ func (r *ProviderRepository) GetByID(ctx context.Context, id string) (*domainPro
 	query := `
 		SELECT p.id, p.organization_id, p.name, p.type, p.base_url, p.status, p.metadata, p.created_at, p.updated_at,
 		       EXISTS(SELECT 1 FROM provider_credentials pc WHERE pc.provider_id = p.id) AS has_api_key
-		FROM providers
+		FROM providers p
 		WHERE p.id = $1::uuid
 	`
 

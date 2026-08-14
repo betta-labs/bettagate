@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +62,16 @@ func TestSchemaMatchesCode(t *testing.T) {
 		{"provider list", func() error {
 			_, err := providers.ListByOrgID(ctx, defaultOrg)
 			return err
+		}},
+		{"provider get by id (missing FROM-clause regression)", func() error {
+			// GetByID is on the hot path (provider lookup on every request);
+			// it previously broke with 42P01 after the has_api_key subquery.
+			_, err := providers.GetByID(ctx, defaultOrg)
+			if err != nil && (strings.Contains(err.Error(), "42P01") ||
+				strings.Contains(err.Error(), "missing FROM-clause")) {
+				return err
+			}
+			return nil
 		}},
 	}
 	for _, c := range checks {
