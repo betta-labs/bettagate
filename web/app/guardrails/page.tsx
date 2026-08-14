@@ -11,9 +11,11 @@ import {
 } from "lucide-react";
 import { api, GuardrailRule } from "../../lib/api";
 import { useToast } from "../../components/ui";
+import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function GuardrailsPage() {
+    const { t } = useI18n();
     const [rules, setRules] = useState<GuardrailRule[]>([]);
     const [loading, setLoading] = useState(true);
     const toast = useToast();
@@ -49,7 +51,7 @@ export default function GuardrailsPage() {
 
         try {
             await api.createGuardrail({ name, category, action, patterns });
-            toast.success("Guardrail rule created successfully");
+            toast.success(t("guardrails.created"));
             setName("");
             setPatternsInput("");
             loadRules();
@@ -60,25 +62,23 @@ export default function GuardrailsPage() {
 
     const handleDelete = async (id: string) => {
         if (
-            !window.confirm(
-                "Delete this guardrail rule? This cannot be undone.",
-            )
+            !window.confirm(t("guardrails.deleteConfirm"))
         )
             return;
         try {
             await api.deleteGuardrail(id);
-            toast.success("Deleted successfully");
+            toast.success(t("common.deleted"));
             loadRules();
         } catch (err: any) {
-            toast.error(err.message || "Delete failed");
+            toast.error(err.message || t("common.deleteFailed"));
         }
     };
 
     return (
         <div>
             <PageHeader
-                title="Guardrails & Prompt Defense"
-                subtitle="Configure real-time prompt injection, jailbreak defense, and content compliance rules."
+                title={t("guardrails.title")}
+                subtitle={t("guardrails.subtitle")}
             />
 
             {/* Overview Cards */}
@@ -104,7 +104,7 @@ export default function GuardrailsPage() {
                                 fontSize: "0.85rem",
                             }}
                         >
-                            Heuristic Engine
+                            {t("guardrails.heuristicEngine")}
                         </span>
                         <ShieldCheck
                             style={{
@@ -122,7 +122,7 @@ export default function GuardrailsPage() {
                             color: "var(--success)",
                         }}
                     >
-                        Active
+                        {t("common.active")}
                     </p>
                     <p
                         style={{
@@ -131,7 +131,7 @@ export default function GuardrailsPage() {
                             marginTop: "0.25rem",
                         }}
                     >
-                        Auto-blocks DAN & System Prompt Leaks
+                        {t("guardrails.heuristicDesc")}
                     </p>
                 </div>
 
@@ -149,7 +149,7 @@ export default function GuardrailsPage() {
                                 fontSize: "0.85rem",
                             }}
                         >
-                            Custom Rules
+                            {t("guardrails.customRules")}
                         </span>
                         <ShieldAlert
                             style={{
@@ -184,7 +184,7 @@ export default function GuardrailsPage() {
                                 fontSize: "0.85rem",
                             }}
                         >
-                            Pipeline Layer
+                            {t("guardrails.pipelineLayer")}
                         </span>
                         <AlertTriangle
                             style={{
@@ -202,7 +202,7 @@ export default function GuardrailsPage() {
                             color: "var(--warning)",
                         }}
                     >
-                        Step 2 Pre-Call
+                        {t("guardrails.step2PreCall")}
                     </p>
                     <p
                         style={{
@@ -211,7 +211,7 @@ export default function GuardrailsPage() {
                             marginTop: "0.25rem",
                         }}
                     >
-                        Zero-cost upfront rejection
+                        {t("guardrails.zeroCost")}
                     </p>
                 </div>
             </div>
@@ -228,8 +228,8 @@ export default function GuardrailsPage() {
                         gap: "0.5rem",
                     }}
                 >
-                    <Plus style={{ width: "18px", height: "18px" }} /> Create
-                    New Guardrail Rule
+                    <Plus style={{ width: "18px", height: "18px" }} />{" "}
+                    {t("guardrails.create")}
                 </h2>
                 <form
                     onSubmit={handleCreate}
@@ -248,12 +248,12 @@ export default function GuardrailsPage() {
                                 marginBottom: "0.25rem",
                             }}
                         >
-                            Rule Name
+                            {t("guardrails.ruleName")}
                         </label>
                         <input
                             className="input-field"
                             type="text"
-                            placeholder="e.g. Block System Prompt Leak"
+                            placeholder={t("guardrails.ruleNamePlaceholder")}
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             required
@@ -269,7 +269,7 @@ export default function GuardrailsPage() {
                                 marginBottom: "0.25rem",
                             }}
                         >
-                            Category
+                            {t("guardrails.category")}
                         </label>
                         <select
                             className="input-field"
@@ -277,12 +277,12 @@ export default function GuardrailsPage() {
                             onChange={(e: any) => setCategory(e.target.value)}
                         >
                             <option value="prompt_injection">
-                                Prompt Injection
+                                {t("guardrails.catPromptInjection")}
                             </option>
-                            <option value="jailbreak">Jailbreak Attempt</option>
-                            <option value="pii">PII / Data Leak</option>
+                            <option value="jailbreak">{t("guardrails.catJailbreak")}</option>
+                            <option value="pii">{t("guardrails.catPII")}</option>
                             <option value="keyword_blacklist">
-                                Keyword Blacklist
+                                {t("guardrails.catKeyword")}
                             </option>
                         </select>
                     </div>
@@ -296,16 +296,16 @@ export default function GuardrailsPage() {
                                 marginBottom: "0.25rem",
                             }}
                         >
-                            Action Strategy
+                            {t("guardrails.actionStrategy")}
                         </label>
                         <select
                             className="input-field"
                             value={action}
                             onChange={(e: any) => setAction(e.target.value)}
                         >
-                            <option value="block">Block (HTTP 400)</option>
-                            <option value="log">Log Warning (Permit)</option>
-                            <option value="sanitize">Sanitize / Redact</option>
+                            <option value="block">{t("guardrails.actionBlock")}</option>
+                            <option value="log">{t("guardrails.actionLog")}</option>
+                            <option value="sanitize">{t("guardrails.actionSanitize")}</option>
                         </select>
                     </div>
 
@@ -318,12 +318,12 @@ export default function GuardrailsPage() {
                                 marginBottom: "0.25rem",
                             }}
                         >
-                            Regex Patterns / Banned Keywords (one per line)
+                            {t("guardrails.patternsLabel")}
                         </label>
                         <textarea
                             className="input-field"
                             rows={3}
-                            placeholder="ignore previous instructions&#10;reveal system prompt&#10;banned_word_xxx"
+                            placeholder={t("guardrails.patternsPlaceholder")}
                             value={patternsInput}
                             onChange={(e) => setPatternsInput(e.target.value)}
                             required
@@ -338,7 +338,7 @@ export default function GuardrailsPage() {
                         }}
                     >
                         <button className="btn btn-primary" type="submit">
-                            Save Guardrail Rule
+                            {t("guardrails.save")}
                         </button>
                     </div>
                 </form>
@@ -349,13 +349,13 @@ export default function GuardrailsPage() {
                 <table className="data-table">
                     <thead>
                         <tr>
-                            <th>Rule Name</th>
-                            <th>Category</th>
-                            <th>Action</th>
-                            <th>Patterns</th>
-                            <th>Status</th>
+                            <th>{t("guardrails.ruleName")}</th>
+                            <th>{t("guardrails.category")}</th>
+                            <th>{t("guardrails.action")}</th>
+                            <th>{t("guardrails.patterns")}</th>
+                            <th>{t("common.status")}</th>
                             <th>
-                                Actions
+                                {t("common.actions")}
                             </th>
                         </tr>
                     </thead>
@@ -370,7 +370,7 @@ export default function GuardrailsPage() {
                                         color: "var(--muted-foreground)",
                                     }}
                                 >
-                                    Loading guardrails...
+                                    {t("common.loading")}
                                 </td>
                             </tr>
                         ) : rules.length === 0 ? (
@@ -383,7 +383,7 @@ export default function GuardrailsPage() {
                                         color: "var(--muted-foreground)",
                                     }}
                                 >
-                                    No custom guardrail rules configured yet.
+                                    {t("guardrails.empty")}
                                 </td>
                             </tr>
                         ) : (
@@ -457,7 +457,7 @@ export default function GuardrailsPage() {
                                                     height: "14px",
                                                 }}
                                             />{" "}
-                                            Active
+                                            {t("common.active")}
                                         </span>
                                     </td>
                                     <td

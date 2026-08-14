@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useToast } from "../../components/ui";
 import { useI18n } from "../../lib/i18n";
+import { PageHeader } from "../../components/ui/PageHeader";
 
 export default function RoutingRulesPage() {
     const { t } = useI18n();
@@ -122,7 +123,7 @@ export default function RoutingRulesPage() {
         e.preventDefault();
         if (!matchModel || targets.some((t) => !t.provider_id || !t.model_id)) {
             toast.error(
-                "Please fill in all required fields for match model and target providers",
+                t("routing.fillRequired"),
             );
             return;
         }
@@ -152,11 +153,11 @@ export default function RoutingRulesPage() {
             setShowModal(false);
             setConditionsText([""]);
             loadData();
-            toast.success("Saved successfully");
+            toast.success(t("common.saved"));
         } catch (err: any) {
             toast.error(
                 err.message ||
-                    'Failed to create rule (conditions must be valid JSON, e.g. {"tier":"gold"})',
+                    t("routing.createFailed"),
             );
         } finally {
             setSubmitting(false);
@@ -166,17 +167,17 @@ export default function RoutingRulesPage() {
     const handleDelete = (id: string, model: string) => {
         if (
             !window.confirm(
-                `Delete routing rule for "${model}"? This cannot be undone.`,
+                t("routing.deleteConfirm").replace("{model}", model),
             )
         )
             return;
         api.deleteRoutingRule(id)
             .then(() => {
                 loadData();
-                toast.success("Deleted successfully");
+                toast.success(t("common.deleted"));
             })
             .catch((err: any) => {
-                toast.error(err.message || "Delete failed");
+                toast.error(err.message || t("common.deleteFailed"));
             });
     };
 
@@ -187,44 +188,19 @@ export default function RoutingRulesPage() {
 
     return (
         <div>
-            {/* Header */}
-            <div
-                style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    marginBottom: "2rem",
-                }}
-            >
-                <div>
-                    <h1
-                        style={{
-                            fontSize: "1.75rem",
-                            fontWeight: 700,
-                            letterSpacing: "-0.02em",
-                        }}
+            <PageHeader
+                title={t("routing.title")}
+                subtitle={t("routing.subtitle")}
+                action={
+                    <button
+                        onClick={() => setShowModal(true)}
+                        className="btn btn-primary"
                     >
-                        Same-Model Routing Rules
-                    </h1>
-                    <p
-                        style={{
-                            color: "var(--muted-foreground)",
-                            fontSize: "0.875rem",
-                            marginTop: "0.25rem",
-                        }}
-                    >
-                        Configure priority & Smooth Weighted Round-Robin (Nginx
-                        WRR) for logical model aliases
-                    </p>
-                </div>
-                <button
-                    onClick={() => setShowModal(true)}
-                    className="btn btn-primary"
-                >
-                    <Plus style={{ width: "16px", height: "16px" }} />
-                    Create Routing Rule
-                </button>
-            </div>
+                        <Plus style={{ width: "16px", height: "16px" }} />
+                        {t("routing.create")}
+                    </button>
+                }
+            />
 
             {/* Rules Cards List */}
             {loading ? (
@@ -235,7 +211,7 @@ export default function RoutingRulesPage() {
                         padding: "3rem 0",
                     }}
                 >
-                    Loading rules...
+                    {t("common.loading")}
                 </p>
             ) : rules.length === 0 ? (
                 <div
@@ -255,7 +231,7 @@ export default function RoutingRulesPage() {
                         }}
                     />
                     <p style={{ fontSize: "0.95rem", fontWeight: 500 }}>
-                        No routing rules configured.
+                        {t("routing.empty")}
                     </p>
                     <p
                         style={{
@@ -264,8 +240,7 @@ export default function RoutingRulesPage() {
                             marginTop: "0.25rem",
                         }}
                     >
-                        Click "Create Routing Rule" to link a logical model to
-                        upstream provider targets.
+                        {t("routing.emptyHint")}
                     </p>
                 </div>
             ) : (
@@ -329,7 +304,7 @@ export default function RoutingRulesPage() {
                                                 color: "var(--muted-foreground)",
                                             }}
                                         >
-                                            Strategy: {rule.strategy}
+                                            {t("routing.strategy")}: {rule.strategy}
                                         </span>
                                     </div>
                                 </div>
@@ -385,8 +360,7 @@ export default function RoutingRulesPage() {
                                         fontWeight: 500,
                                     }}
                                 >
-                                    Target Resolution Order (Strict Same-Model
-                                    Failover Order):
+                                    {t("routing.resolutionOrder")}:
                                 </p>
                                 <div
                                     style={{
@@ -395,7 +369,7 @@ export default function RoutingRulesPage() {
                                         gap: "0.5rem",
                                     }}
                                 >
-                                    {rule.targets.map((t, idx) => (
+                                    {rule.targets.map((target, idx) => (
                                         <div
                                             key={idx}
                                             style={{
@@ -428,13 +402,13 @@ export default function RoutingRulesPage() {
                                                         borderRadius: "4px",
                                                     }}
                                                 >
-                                                    P{t.priority}
+                                                    P{target.priority}
                                                 </span>
                                                 <span
                                                     style={{ fontWeight: 600 }}
                                                 >
                                                     {getProviderName(
-                                                        t.provider_id,
+                                                        target.provider_id,
                                                     )}
                                                 </span>
                                                 <span
@@ -445,7 +419,7 @@ export default function RoutingRulesPage() {
                                                         fontSize: "0.75rem",
                                                     }}
                                                 >
-                                                    &rarr; {t.model_id}
+                                                    &rarr; {target.model_id}
                                                 </span>
                                             </div>
                                             <div
@@ -455,7 +429,7 @@ export default function RoutingRulesPage() {
                                                 }}
                                             >
                                                 <span>
-                                                    Weight: {t.weight || 100}
+                                                    {t("routing.weight")}: {target.weight || 100}
                                                 </span>
                                             </div>
                                         </div>
@@ -504,7 +478,7 @@ export default function RoutingRulesPage() {
                             }}
                         >
                             <h3 style={{ fontSize: "1.1rem", fontWeight: 600 }}>
-                                Create Same-Model Routing Rule
+                                {t("routing.createModalTitle")}
                             </h3>
                             <button
                                 onClick={() => setShowModal(false)}
@@ -600,9 +574,7 @@ export default function RoutingRulesPage() {
                             </div>
 
                             <div className="form-group">
-                                <label className="form-label">
-                                    Routing Strategy *
-                                </label>
+                                <label className="form-label">{t("routing.strategyLabel")}</label>
                                 <select
                                     className="form-select"
                                     value={strategy}
@@ -610,21 +582,11 @@ export default function RoutingRulesPage() {
                                         setStrategy(e.target.value)
                                     }
                                 >
-                                    <option value="failover">
-                                        Failover (Priority + Smooth WRR Weight)
-                                    </option>
-                                    <option value="explicit">
-                                        Explicit Single Target
-                                    </option>
-                                    <option value="weighted">
-                                        Weighted (Smooth WRR Distribution)
-                                    </option>
-                                    <option value="round_robin">
-                                        Round Robin (Even Distribution)
-                                    </option>
-                                    <option value="canary">
-                                        Canary (Conditional Weighted Split)
-                                    </option>
+                                    <option value="failover">{t("routing.strategyFailover")}</option>
+                                    <option value="explicit">{t("routing.strategyExplicit")}</option>
+                                    <option value="weighted">{t("routing.strategyWeighted")}</option>
+                                    <option value="round_robin">{t("routing.strategyRoundRobin")}</option>
+                                    <option value="canary">{t("routing.strategyCanary")}</option>
                                 </select>
                             </div>
 
@@ -643,9 +605,7 @@ export default function RoutingRulesPage() {
                                         marginBottom: "0.75rem",
                                     }}
                                 >
-                                    <label className="form-label">
-                                        Upstream Targets (Priority Order)
-                                    </label>
+                                    <label className="form-label">{t("routing.targetsLabel")}</label>
                                     <button
                                         type="button"
                                         onClick={addTargetRow}
@@ -655,11 +615,11 @@ export default function RoutingRulesPage() {
                                             fontSize: "0.75rem",
                                         }}
                                     >
-                                        + Add Target
+                                        {t("routing.addTarget")}
                                     </button>
                                 </div>
 
-                                {targets.map((t, idx) => (
+                                {targets.map((target, idx) => (
                                     <div
                                         key={idx}
                                         style={{
@@ -673,7 +633,7 @@ export default function RoutingRulesPage() {
                                         <select
                                             className="form-select"
                                             style={{ flex: 2 }}
-                                            value={t.provider_id}
+                                            value={target.provider_id}
                                             onChange={(e) =>
                                                 updateTargetField(
                                                     idx,
@@ -684,7 +644,7 @@ export default function RoutingRulesPage() {
                                             required
                                         >
                                             <option value="">
-                                                Select Provider...
+                                                {t("routing.selectProvider")}
                                             </option>
                                             {providers.map((p) => (
                                                 <option key={p.id} value={p.id}>
@@ -703,7 +663,7 @@ export default function RoutingRulesPage() {
                                             <select
                                                 className="form-select"
                                                 style={{ flex: 1 }}
-                                                value={t.model_id}
+                                                value={target.model_id}
                                                 onChange={(e) => {
                                                     if (
                                                         e.target.value !==
@@ -722,7 +682,7 @@ export default function RoutingRulesPage() {
                                                         providers.find(
                                                             (x) =>
                                                                 x.id ===
-                                                                t.provider_id,
+                                                                target.provider_id,
                                                         );
                                                     const tmpl = templates.find(
                                                         (tp) =>
@@ -750,7 +710,7 @@ export default function RoutingRulesPage() {
                                                                 ),
                                                             )}
                                                             <option value="custom">
-                                                                Custom...
+                                                                {t("routing.customModel")}
                                                             </option>
                                                         </>
                                                     );
@@ -759,8 +719,8 @@ export default function RoutingRulesPage() {
                                             <input
                                                 className="form-input"
                                                 style={{ flex: 1 }}
-                                                placeholder="Model ID"
-                                                value={t.model_id}
+                                                placeholder={t("routing.modelId")}
+                                                value={target.model_id}
                                                 onChange={(e) =>
                                                     updateTargetField(
                                                         idx,
@@ -776,8 +736,8 @@ export default function RoutingRulesPage() {
                                             type="number"
                                             className="form-input"
                                             style={{ width: "60px" }}
-                                            title="Priority (1 = highest)"
-                                            value={t.priority}
+                                            title={t("routing.priority")}
+                                            value={target.priority}
                                             onChange={(e) =>
                                                 updateTargetField(
                                                     idx,
@@ -792,8 +752,8 @@ export default function RoutingRulesPage() {
                                             type="number"
                                             className="form-input"
                                             style={{ width: "70px" }}
-                                            title="Weight (e.g. 100)"
-                                            value={t.weight || 100}
+                                            title={t("routing.weightTitle")}
+                                            value={target.weight || 100}
                                             onChange={(e) =>
                                                 updateTargetField(
                                                     idx,
@@ -807,7 +767,7 @@ export default function RoutingRulesPage() {
                                         <input
                                             className="form-input"
                                             style={{ flex: "1 1 100%" }}
-                                            placeholder='Conditions JSON (optional), e.g. {"tier":"gold"} — matches X-BettaGate-Tier header'
+                                            placeholder={t("routing.conditionsPlaceholder")}
                                             value={conditionsText[idx] || ""}
                                             onChange={(e) => {
                                                 const next = [
@@ -856,7 +816,7 @@ export default function RoutingRulesPage() {
                                     onClick={() => setShowModal(false)}
                                     className="btn btn-secondary"
                                 >
-                                    Cancel
+                                    {t("common.cancel")}
                                 </button>
                                 <button
                                     type="submit"
@@ -864,8 +824,8 @@ export default function RoutingRulesPage() {
                                     className="btn btn-primary"
                                 >
                                     {submitting
-                                        ? "Saving..."
-                                        : "Save Routing Rule"}
+                                        ? t("routing.saving")
+                                        : t("routing.save")}
                                 </button>
                             </div>
                         </form>

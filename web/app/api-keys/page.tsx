@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { api, APIKey } from "../../lib/api";
 import { Plus, KeyRound, Copy, Check, ShieldAlert, Trash2 } from "lucide-react";
+import { useI18n } from "../../lib/i18n";
 import {
     PageHeader,
     Card,
@@ -15,6 +16,7 @@ import {
 } from "../../components/ui";
 
 export default function APIKeysPage() {
+    const { t } = useI18n();
     const toast = useToast();
     const [keys, setKeys] = useState<APIKey[]>([]);
     const [loading, setLoading] = useState(true);
@@ -47,7 +49,7 @@ export default function APIKeysPage() {
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!name.trim()) {
-            toast.error("Key name is required");
+            toast.error(t("apikeys.nameRequired"));
             return;
         }
 
@@ -67,9 +69,9 @@ export default function APIKeysPage() {
             setName("");
             setMonthlyBudget("");
             fetchKeys();
-            toast.success("Saved successfully");
+            toast.success(t("common.saved"));
         } catch (err: any) {
-            toast.error(err.message || "Failed to generate key");
+            toast.error(err.message || t("apikeys.generateFailed"));
         } finally {
             setSubmitting(false);
         }
@@ -78,17 +80,17 @@ export default function APIKeysPage() {
     const handleRevoke = (id: string, keyName: string) => {
         if (
             !window.confirm(
-                `Revoke API key "${keyName}"? This cannot be undone.`,
+                t("apikeys.revokeConfirm").replace("{name}", keyName),
             )
         )
             return;
         api.revokeAPIKey(id)
             .then(() => {
                 fetchKeys();
-                toast.success("Deleted successfully");
+                toast.success(t("common.deleted"));
             })
             .catch((err: any) => {
-                toast.error(err.message || "Delete failed");
+                toast.error(err.message || t("common.deleteFailed"));
             });
     };
 
@@ -105,9 +107,9 @@ export default function APIKeysPage() {
     return (
         <div>
             <PageHeader
-                title="API Keys"
-                subtitle="Manage access keys for client applications, employees, and downstream services."
-                badge={`${keys.length} Keys`}
+                title={t("apikeys.title")}
+                subtitle={t("apikeys.subtitle")}
+                badge={`${keys.length} ${t("apikeys.keys")}`}
                 action={
                     <Button
                         variant="primary"
@@ -116,7 +118,7 @@ export default function APIKeysPage() {
                         }
                         onClick={() => setShowModal(true)}
                     >
-                        Create API Key
+                        {t("apikeys.create")}
                     </Button>
                 }
             />
@@ -152,7 +154,7 @@ export default function APIKeysPage() {
                                 <Check
                                     style={{ width: "18px", height: "18px" }}
                                 />
-                                <span>API Key Generated Successfully!</span>
+                                <span>{t("apikeys.generated")}</span>
                             </div>
                             <p
                                 style={{
@@ -161,9 +163,7 @@ export default function APIKeysPage() {
                                     marginTop: "0.3rem",
                                 }}
                             >
-                                Please save this secret key immediately. For
-                                security reasons, you will not be able to view
-                                it again.
+                                {t("apikeys.saveWarning")}
                             </p>
                             <div
                                 style={{
@@ -210,7 +210,7 @@ export default function APIKeysPage() {
                                         copyToClipboard(createdRawKey)
                                     }
                                 >
-                                    {copied ? "Copied!" : "Copy Key"}
+                                    {copied ? t("apikeys.copied") : t("apikeys.copyKey")}
                                 </Button>
                             </div>
                         </div>
@@ -223,7 +223,7 @@ export default function APIKeysPage() {
                                 cursor: "pointer",
                             }}
                         >
-                            Dismiss
+                            {t("common.dismiss")}
                         </button>
                     </div>
                 </Card>
@@ -231,15 +231,15 @@ export default function APIKeysPage() {
 
             {/* Content Table / Empty State */}
             {loading ? (
-                <LoadingSpinner label="Loading API Keys..." />
+                <LoadingSpinner label={t("common.loading")} />
             ) : keys.length === 0 ? (
                 <EmptyState
                     icon={
                         <KeyRound style={{ width: "32px", height: "32px" }} />
                     }
-                    title="No API Keys Generated Yet"
-                    description="Generate an API key to allow client applications, developers, or LLM SDKs to authenticate against BettaGate."
-                    actionText="Generate API Key"
+                    title={t("apikeys.emptyTitle")}
+                    description={t("apikeys.emptyDesc")}
+                    actionText={t("apikeys.generate")}
                     onAction={() => setShowModal(true)}
                 />
             ) : (
@@ -248,22 +248,22 @@ export default function APIKeysPage() {
                         <thead>
                             <tr>
                                 <th>
-                                    Name
+                                    {t("common.name")}
                                 </th>
                                 <th>
-                                    Key Hint
+                                    {t("apikeys.keyHint")}
                                 </th>
                                 <th>
-                                    Monthly Budget
+                                    {t("apikeys.monthlyBudget")}
                                 </th>
                                 <th>
-                                    Status
+                                    {t("common.status")}
                                 </th>
                                 <th>
-                                    Created At
+                                    {t("apikeys.createdAt")}
                                 </th>
                                 <th>
-                                    Actions
+                                    {t("common.actions")}
                                 </th>
                             </tr>
                         </thead>
@@ -320,7 +320,7 @@ export default function APIKeysPage() {
                                     >
                                         {k.monthly_budget_usd
                                             ? `$${k.monthly_budget_usd.toFixed(2)}/mo`
-                                            : "Unlimited"}
+                                            : t("apikeys.unlimited")}
                                     </td>
                                     <td style={{ padding: "0.9rem 1.25rem" }}>
                                         <Badge
@@ -365,7 +365,7 @@ export default function APIKeysPage() {
                                                     handleRevoke(k.id, k.name)
                                                 }
                                             >
-                                                Revoke
+                                                {t("apikeys.revoke")}
                                             </Button>
                                         )}
                                     </td>
@@ -380,7 +380,7 @@ export default function APIKeysPage() {
             <Modal
                 isOpen={showModal}
                 onClose={() => setShowModal(false)}
-                title="Create New API Key"
+                title={t("apikeys.create")}
                 maxWidth="500px"
             >
                 <form
@@ -401,14 +401,14 @@ export default function APIKeysPage() {
                                 marginBottom: "0.3rem",
                             }}
                         >
-                            Key Name / App Label
+                            {t("apikeys.nameLabel")}
                         </label>
                         <input
                             type="text"
                             className="input"
                             value={name}
                             onChange={(e) => setName(e.target.value)}
-                            placeholder="e.g. Marketing Assistant / Developer Key"
+                            placeholder={t("apikeys.namePlaceholder")}
                             required
                         />
                     </div>
@@ -430,7 +430,7 @@ export default function APIKeysPage() {
                                     marginBottom: "0.3rem",
                                 }}
                             >
-                                Key Prefix
+                                {t("apikeys.prefix")}
                             </label>
                             <select
                                 className="input"
@@ -458,7 +458,7 @@ export default function APIKeysPage() {
                                     marginBottom: "0.3rem",
                                 }}
                             >
-                                Monthly Budget ($ USD)
+                                {t("apikeys.budgetLabel")}
                             </label>
                             <input
                                 type="number"
@@ -468,7 +468,7 @@ export default function APIKeysPage() {
                                 onChange={(e) =>
                                     setMonthlyBudget(e.target.value)
                                 }
-                                placeholder="Optional e.g. 50.00"
+                                placeholder={t("apikeys.budgetPlaceholder")}
                             />
                         </div>
                     </div>
@@ -486,14 +486,14 @@ export default function APIKeysPage() {
                             variant="ghost"
                             onClick={() => setShowModal(false)}
                         >
-                            Cancel
+                            {t("common.cancel")}
                         </Button>
                         <Button
                             type="submit"
                             variant="primary"
                             loading={submitting}
                         >
-                            Generate API Key
+                            {t("apikeys.generate")}
                         </Button>
                     </div>
                 </form>
