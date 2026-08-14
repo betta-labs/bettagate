@@ -109,6 +109,7 @@ func (h *ProviderHandler) Create(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("failed to encrypt and save provider credential: %v", err), "credential_failed")
 		return
 	}
+	p.HasAPIKey = true
 
 	// Auto-create models & 1:1 default routing rules for selected models
 	if len(req.SelectedModels) > 0 {
@@ -298,6 +299,7 @@ func (h *ProviderHandler) Update(w http.ResponseWriter, r *http.Request) {
 			normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", "failed to update credential", "credential_failed")
 			return
 		}
+		existing.HasAPIKey = true
 	}
 
 	if h.invalidate != nil {

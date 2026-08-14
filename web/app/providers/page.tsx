@@ -119,6 +119,7 @@ export default function ProvidersPage() {
         setApiKey("");
         setStatus(p.status);
         setMetadataText(p.metadata ? JSON.stringify(p.metadata, null, 2) : "");
+        updateModelsForType(p.type);
         setShowModal(true);
     };
 
@@ -178,40 +179,9 @@ export default function ProvidersPage() {
                     base_url: baseUrl,
                     api_key: apiKey,
                     metadata: parsedMetadata,
+                    selected_models: selectedModels,
                 });
                 savedProviderID = created.id;
-            }
-
-            // Auto-register selected models and 1:1 default routing rules
-            if (selectedModels.length > 0 && savedProviderID) {
-                for (const modelID of selectedModels) {
-                    try {
-                        const registeredModel = await api.createModel({
-                            provider_id: savedProviderID,
-                            provider_model_id: modelID,
-                            display_name: modelID,
-                            context_window: 128000,
-                        });
-
-                        await api.createRoutingRule({
-                            match_model: modelID,
-                            strategy: "explicit",
-                            targets: [
-                                {
-                                    provider_id: savedProviderID,
-                                    model_id: registeredModel.id,
-                                    priority: 1,
-                                    weight: 100,
-                                },
-                            ],
-                        });
-                    } catch (mErr) {
-                        console.warn(
-                            "Auto-register model/route warning:",
-                            mErr,
-                        );
-                    }
-                }
             }
 
             setShowModal(false);

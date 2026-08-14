@@ -36,6 +36,7 @@ type Provider struct {
 	Type      ProviderType   `json:"type"`
 	BaseURL   string         `json:"base_url"`
 	Status    string         `json:"status"` // active, disabled, unhealthy
+	HasAPIKey bool           `json:"has_api_key,omitempty"`
 	Metadata  map[string]any `json:"metadata"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`

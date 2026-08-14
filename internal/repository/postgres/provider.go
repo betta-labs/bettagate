@@ -125,9 +125,10 @@ func (r *ProviderRepository) GetDecryptedAPIKey(ctx context.Context, providerID 
 
 func (r *ProviderRepository) GetByID(ctx context.Context, id string) (*domainProvider.Provider, error) {
 	query := `
-		SELECT id, organization_id, name, type, base_url, status, metadata, created_at, updated_at
+		SELECT p.id, p.organization_id, p.name, p.type, p.base_url, p.status, p.metadata, p.created_at, p.updated_at,
+		       EXISTS(SELECT 1 FROM provider_credentials pc WHERE pc.provider_id = p.id) AS has_api_key
 		FROM providers
-		WHERE id = $1::uuid
+		WHERE p.id = $1::uuid
 	`
 
 	var p domainProvider.Provider
@@ -143,6 +144,7 @@ func (r *ProviderRepository) GetByID(ctx context.Context, id string) (*domainPro
 		&metadataJSON,
 		&p.CreatedAt,
 		&p.UpdatedAt,
+		&p.HasAPIKey,
 	)
 
 	if err != nil {
@@ -161,10 +163,11 @@ func (r *ProviderRepository) GetByID(ctx context.Context, id string) (*domainPro
 
 func (r *ProviderRepository) ListByOrgID(ctx context.Context, orgID string) ([]*domainProvider.Provider, error) {
 	query := `
-		SELECT id, organization_id, name, type, base_url, status, metadata, created_at, updated_at
-		FROM providers
-		WHERE organization_id = $1::uuid
-		ORDER BY created_at DESC
+		SELECT p.id, p.organization_id, p.name, p.type, p.base_url, p.status, p.metadata, p.created_at, p.updated_at,
+		       EXISTS(SELECT 1 FROM provider_credentials pc WHERE pc.provider_id = p.id) AS has_api_key
+		FROM providers p
+		WHERE p.organization_id = $1::uuid
+		ORDER BY p.created_at DESC
 	`
 
 	rows, err := r.pool.Query(ctx, query, orgID)
@@ -188,6 +191,7 @@ func (r *ProviderRepository) ListByOrgID(ctx context.Context, orgID string) ([]*
 			&metadataJSON,
 			&p.CreatedAt,
 			&p.UpdatedAt,
+			&p.HasAPIKey,
 		); err != nil {
 			return nil, err
 		}
@@ -202,9 +206,10 @@ func (r *ProviderRepository) ListByOrgID(ctx context.Context, orgID string) ([]*
 
 func (r *ProviderRepository) ListAll(ctx context.Context) ([]*domainProvider.Provider, error) {
 	query := `
-		SELECT id, organization_id, name, type, base_url, status, metadata, created_at, updated_at
-		FROM providers
-		ORDER BY created_at DESC
+		SELECT p.id, p.organization_id, p.name, p.type, p.base_url, p.status, p.metadata, p.created_at, p.updated_at,
+		       EXISTS(SELECT 1 FROM provider_credentials pc WHERE pc.provider_id = p.id) AS has_api_key
+		FROM providers p
+		ORDER BY p.created_at DESC
 	`
 
 	rows, err := r.pool.Query(ctx, query)
@@ -228,6 +233,7 @@ func (r *ProviderRepository) ListAll(ctx context.Context) ([]*domainProvider.Pro
 			&metadataJSON,
 			&p.CreatedAt,
 			&p.UpdatedAt,
+			&p.HasAPIKey,
 		); err != nil {
 			return nil, err
 		}
