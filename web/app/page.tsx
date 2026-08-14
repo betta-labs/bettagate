@@ -23,7 +23,7 @@ export default function OverviewPage() {
   // Live Test State
   const [testApiKey, setTestApiKey] = useState('');
   const [testModel, setTestModel] = useState('');
-  const [testPrompt, setTestPrompt] = useState('你好，请介绍一下 BettaGate 网关的核心优势。');
+  const [testPrompt, setTestPrompt] = useState(t('overview.playground.promptPlaceholder'));
   const [testRunning, setTestRunning] = useState(false);
   const [testStatus, setTestStatus] = useState('');
   const [testLatency, setTestLatency] = useState(0);
@@ -171,10 +171,10 @@ export default function OverviewPage() {
           <div>
             <h3 style={{ fontSize: '1.05rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--foreground)' }}>
               <PlayCircle style={{ color: 'var(--accent)', width: '20px', height: '20px' }} />
-              <span>在线 API 极简测试器 (Live Playground & Test Runner)</span>
+              <span>{t('overview.playground.title')}</span>
             </h3>
             <p style={{ fontSize: '0.8rem', color: 'var(--muted-foreground)', marginTop: '0.2rem' }}>
-              无需打开终端复制 cURL，在控制台直接选择 Key 与 Model 即可发送测试请求验证路由与网关响应：
+              {t('overview.playground.subtitle')}
             </p>
           </div>
           <span className="badge badge-active">Live Interactive</span>
@@ -184,7 +184,7 @@ export default function OverviewPage() {
           {/* Left Column: Form Controls */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <div>
-              <label className="form-label">选择测试 API Key</label>
+              <label className="form-label">{t('overview.playground.selectKey')}</label>
               {apiKeys.length > 0 ? (
                 <select className="form-select" value={testApiKey} onChange={(e) => setTestApiKey(e.target.value)}>
                   {apiKeys.map((k) => (
@@ -204,7 +204,7 @@ export default function OverviewPage() {
             </div>
 
             <div>
-              <label className="form-label">测试目标模型 (Model)</label>
+              <label className="form-label">{t('overview.playground.selectModel')}</label>
               <select className="form-select" value={testModel} onChange={(e) => setTestModel(e.target.value)}>
                 {models.map(m => (
                   <option key={m.id} value={m.provider_model_id}>
@@ -215,13 +215,13 @@ export default function OverviewPage() {
             </div>
 
             <div>
-              <label className="form-label">Prompt 消息内容</label>
+              <label className="form-label">{t('overview.playground.promptLabel')}</label>
               <textarea
                 className="form-input"
                 rows={3}
                 value={testPrompt}
                 onChange={(e) => setTestPrompt(e.target.value)}
-                placeholder="你好，请介绍一下 BettaGate 网关的核心优势。"
+                placeholder={t('overview.playground.promptPlaceholder')}
               />
             </div>
 
@@ -232,7 +232,7 @@ export default function OverviewPage() {
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', padding: '0.65rem' }}
             >
               <Zap style={{ width: '16px', height: '16px' }} />
-              <span>{testRunning ? '请求中 (Sending...)' : '运行测试调用 (Send Request)'}</span>
+              <span>{testRunning ? t('overview.playground.sending') : t('overview.playground.run')}</span>
             </button>
           </div>
 
@@ -245,7 +245,7 @@ export default function OverviewPage() {
               {testLatency > 0 && <span style={{ fontSize: '0.75rem', color: 'var(--success)', fontWeight: 600 }}>{testLatency} ms</span>}
             </div>
             <pre style={{ flex: 1, fontSize: '0.8rem', color: 'var(--terminal-foreground)', fontFamily: 'var(--font-mono)', whiteSpace: 'pre-wrap', overflowY: 'auto', margin: 0 }}>
-              {testOutput || '// 点击左侧“运行测试调用”开始测试...\n// 成功或失败响应结果将在此处实时显示'}
+              {testOutput || t('overview.playground.outputPlaceholder')}
             </pre>
           </div>
         </div>

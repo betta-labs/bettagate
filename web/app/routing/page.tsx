@@ -4,8 +4,10 @@ import React, { useEffect, useState } from 'react';
 import { api, RoutingRule, Provider, RouteTarget, ProviderTemplate } from '../../lib/api';
 import { Plus, GitFork, Trash2, ArrowDown, Layers, ShieldCheck, X } from 'lucide-react';
 import { useToast } from '../../components/ui';
+import { useI18n } from '../../lib/i18n';
 
 export default function RoutingRulesPage() {
+  const { t } = useI18n();
   const toast = useToast();
   const [rules, setRules] = useState<RoutingRule[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -230,7 +232,7 @@ export default function RoutingRulesPage() {
 
             <form onSubmit={handleCreate}>
               <div className="form-group">
-                <label className="form-label">Match Model Alias * (下拉快速选择 / 可自定义)</label>
+                <label className="form-label">{t('routing.form.matchAliasHint')}</label>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <select
                     className="form-select"
@@ -250,12 +252,12 @@ export default function RoutingRulesPage() {
                     <option value="kimi-k3">kimi-k3 (Kimi)</option>
                     <option value="zai-org/glm-5.2">zai-org/glm-5.2 (GLM 5.2)</option>
                     <option value="qwen3.7-max">qwen3.7-max (Qwen)</option>
-                    <option value="custom">-- 自定义 Model ID --</option>
+                    <option value="custom">{t('models.form.customOption')}</option>
                   </select>
                   <input
                     className="form-input"
                     style={{ flex: 1 }}
-                    placeholder="自定义模型标识"
+                    placeholder={t('routing.form.customPlaceholder')}
                     value={matchModel}
                     onChange={(e) => setMatchModel(e.target.value)}
                     required

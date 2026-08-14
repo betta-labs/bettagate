@@ -4,8 +4,10 @@ import React, { useEffect, useState } from 'react';
 import { api, ModelEntity, Provider, ProviderTemplate } from '../../lib/api';
 import { Plus, Boxes, Trash2, X, DollarSign, Cpu } from 'lucide-react';
 import { useToast } from '../../components/ui';
+import { useI18n } from '../../lib/i18n';
 
 export default function ModelsPage() {
+  const { t } = useI18n();
   const toast = useToast();
   const [models, setModels] = useState<ModelEntity[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
@@ -216,7 +218,7 @@ export default function ModelsPage() {
               </div>
 
               <div className="form-group">
-                <label className="form-label">Provider Model ID * (选择模型自动填入 Display Name / 价格 / Context)</label>
+                <label className="form-label">{t('models.form.modelIdHint')}</label>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <select
                     className="form-select"
@@ -239,7 +241,7 @@ export default function ModelsPage() {
                               {m.model_id} ({m.display_name})
                             </option>
                           ))}
-                          <option value="custom">-- 自定义 Model ID --</option>
+                          <option value="custom">{t('models.form.customOption')}</option>
                         </>
                       );
                     })()}
@@ -247,7 +249,7 @@ export default function ModelsPage() {
                   <input
                     className="form-input"
                     style={{ flex: 1 }}
-                    placeholder="自定义 Model ID"
+                    placeholder={t('models.form.customPlaceholder')}
                     value={providerModelId}
                     onChange={(e) => setProviderModelId(e.target.value)}
                     required

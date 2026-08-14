@@ -54,7 +54,7 @@ const navSections = [
       { nameKey: 'nav.budgets',     href: '/budgets',     icon: Wallet },
       { nameKey: 'nav.guardrails',  href: '/guardrails',  icon: ShieldAlert },
       { nameKey: 'nav.webhooks',    href: '/webhooks',    icon: Bell },
-      { nameKey: 'nav.prompts',     href: '/prompts',     icon: FileText },
+      { nameKey: 'nav.prompts',      href: '/prompts',     icon: FileText },
       { nameKey: 'nav.usage',       href: '/usage',       icon: BarChart3 },
     ],
   },
@@ -92,43 +92,44 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const SidebarContent = () => (
     <>
-      {/* Logo: Paper & Ink style */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', padding: '0 0.25rem 1rem 0.25rem', borderBottom: '1px solid var(--border)', marginBottom: '0.25rem' }}>
-        <div style={{
-          width: '32px', height: '32px', borderRadius: 'var(--radius)', flexShrink: 0,
-          background: 'var(--primary)', color: 'var(--primary-foreground)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}>
-          <ShieldCheck style={{ width: '18px', height: '18px' }} />
+      {/* Logo — ink mark on paper, no gradient */}
+      <div className="flex items-center gap-2.5 px-1 pb-4 mb-1 border-b border-[var(--sidebar-border)]">
+        <div
+          className="flex items-center justify-center flex-shrink-0"
+          style={{
+            width: 30, height: 30,
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--primary)',
+            color: 'var(--primary-foreground)',
+          }}
+        >
+          <ShieldCheck style={{ width: 17, height: 17 }} strokeWidth={2.25} />
         </div>
-        <div>
-          <h1 style={{ fontSize: '0.98rem', fontWeight: 700, fontFamily: 'var(--font-display)', letterSpacing: '-0.02em', color: 'var(--foreground)', lineHeight: 1 }}>
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[0.95rem] font-bold tracking-tight leading-none" style={{ fontFamily: 'var(--font-display)', color: 'var(--sidebar-foreground)' }}>
             BettaGate
           </h1>
-          <p style={{ fontSize: '0.65rem', color: 'var(--muted-foreground)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+          <p className="text-[0.64rem] mt-0.5" style={{ color: 'var(--muted-foreground)' }}>
             Enterprise AI Gateway
           </p>
         </div>
         {/* Close button — mobile only */}
         <button
           onClick={() => setSidebarOpen(false)}
-          className="hamburger-btn"
-          style={{ marginLeft: 'auto', display: 'none' }}
-          id="sidebar-close-btn"
+          className="hamburger-btn lg:!hidden"
+          style={{ padding: '0.25rem' }}
           aria-label="Close navigation"
         >
-          <X style={{ width: '15px', height: '15px' }} />
+          <X style={{ width: 15, height: 15 }} />
         </button>
       </div>
 
       {/* Nav Menu */}
-      <nav style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.85rem', paddingTop: '0.5rem' }}>
+      <nav className="flex-1 overflow-y-auto flex flex-col gap-4 pt-1">
         {navSections.map(sec => (
           <div key={sec.titleKey}>
-            <p className="eyebrow" style={{ padding: '0 0.75rem 0.25rem' }}>
-              {t(sec.titleKey)}
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
+            <p className="eyebrow px-2 pb-1.5">{t(sec.titleKey)}</p>
+            <div className="flex flex-col gap-0.5">
               {sec.items.map(item => {
                 const Icon = item.icon;
                 const active = isActive(item.href);
@@ -138,7 +139,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                     href={item.href}
                     className={`nav-link${active ? ' active' : ''}`}
                   >
-                    <Icon style={{ width: '14px', height: '14px', flexShrink: 0 }} />
+                    <Icon style={{ width: 15, height: 15, flexShrink: 0 }} strokeWidth={2} />
                     {t(item.nameKey)}
                   </Link>
                 );
@@ -148,25 +149,25 @@ function Shell({ children }: { children: React.ReactNode }) {
         ))}
       </nav>
 
-      {/* User Profile */}
-      <div style={{ marginTop: 'auto', paddingTop: '0.75rem', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+      {/* User Profile + Status */}
+      <div className="mt-auto pt-3 border-t border-[var(--sidebar-border)] flex flex-col gap-2">
         {currentUser ? (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.5rem 0.65rem', borderRadius: 'var(--radius)', background: 'var(--surface-sunken)', border: '1px solid var(--border)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden' }}>
-              <div style={{ width: '26px', height: '26px', borderRadius: '50%', background: 'var(--info-surface)', border: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <User style={{ width: '12px', height: '12px', color: 'var(--accent)' }} />
+          <div className="flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-md)]" style={{ background: 'var(--sidebar-accent)' }}>
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center justify-center flex-shrink-0" style={{ width: 26, height: 26, borderRadius: 'var(--radius-sm)', background: 'var(--card)', border: '1px solid var(--border)' }}>
+                <User style={{ width: 12, height: 12, color: 'var(--accent)' }} />
               </div>
-              <div style={{ overflow: 'hidden' }}>
-                <p style={{ fontWeight: 600, fontSize: '0.78rem', color: 'var(--foreground)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div className="min-w-0">
+                <p className="font-semibold text-[0.78rem] truncate" style={{ color: 'var(--sidebar-accent-foreground)' }}>
                   {currentUser.name || currentUser.email}
                 </p>
-                <span style={{ fontSize: '0.62rem', color: 'var(--success)', textTransform: 'uppercase', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                <span className="eyebrow" style={{ fontSize: '0.58rem', color: 'var(--success)' }}>
                   {currentUser.role}
                 </span>
               </div>
             </div>
-            <button onClick={handleLogout} title="Logout" className="btn btn-ghost" style={{ padding: '0.2rem' }}>
-              <LogOut style={{ width: '13px', height: '13px', color: 'var(--danger)' }} />
+            <button onClick={handleLogout} title="Logout" className="btn btn-ghost" style={{ padding: '0.25rem' }}>
+              <LogOut style={{ width: 14, height: 14, color: 'var(--danger)' }} />
             </button>
           </div>
         ) : (
@@ -175,16 +176,16 @@ function Shell({ children }: { children: React.ReactNode }) {
           </Link>
         )}
 
-        {/* Gateway Status */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.4rem 0.65rem', borderRadius: 'var(--radius)', border: '1px solid var(--border)', background: 'var(--surface-sunken)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.72rem', color: 'var(--muted-foreground)', fontFamily: 'var(--font-mono)' }}>
-            <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--success)', flexShrink: 0 }} />
+        {/* Gateway status — flat, hairline */}
+        <div className="flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-md)] border border-[var(--border)]" style={{ background: 'var(--sidebar-accent)' }}>
+          <div className="flex items-center gap-1.5 text-[0.72rem]" style={{ color: 'var(--muted-foreground)' }}>
+            <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: 'var(--success)', flexShrink: 0 }} />
             {t('layout.gatewayHealthy')}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <div className="flex items-center gap-2">
             <LanguageSwitcher />
-            <a href="http://localhost:8081/healthz" target="_blank" rel="noreferrer" style={{ color: 'var(--muted-foreground)', display: 'flex', alignItems: 'center' }}>
-              <ExternalLink style={{ width: '12px', height: '12px' }} />
+            <a href="http://localhost:8081/healthz" target="_blank" rel="noreferrer" style={{ color: 'var(--muted-foreground)', display: 'flex' }}>
+              <ExternalLink style={{ width: 12, height: 12 }} />
             </a>
           </div>
         </div>
@@ -220,15 +221,15 @@ function Shell({ children }: { children: React.ReactNode }) {
                 aria-label="Open navigation"
                 aria-expanded={sidebarOpen}
               >
-                <Menu style={{ width: '17px', height: '17px' }} />
+                <Menu style={{ width: 18, height: 18 }} />
               </button>
               <div className="mobile-logo">
-                <div style={{ width: '24px', height: '24px', borderRadius: 'var(--radius)', background: 'var(--primary)', color: 'var(--primary-foreground)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <ShieldCheck style={{ width: '14px', height: '14px' }} />
+                <div className="flex items-center justify-center" style={{ width: 24, height: 24, borderRadius: 'var(--radius-sm)', background: 'var(--primary)', color: 'var(--primary-foreground)' }}>
+                  <ShieldCheck style={{ width: 14, height: 14 }} strokeWidth={2.25} />
                 </div>
                 BettaGate
               </div>
-              <div style={{ width: '32px' }} />
+              <div style={{ width: 30 }} />
             </header>
 
             {/* Page content */}
