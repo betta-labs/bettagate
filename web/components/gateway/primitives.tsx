@@ -31,13 +31,14 @@ interface PanelProps {
   bodyClassName?: string;
   bodyStyle?: React.CSSProperties;
   className?: string;
+  style?: React.CSSProperties;
   children: React.ReactNode;
 }
 
-export function Panel({ title, subtitle, actions, bodyClassName = '', bodyStyle, className = '', children }: PanelProps) {
+export function Panel({ title, subtitle, actions, bodyClassName = '', bodyStyle, className = '', style, children }: PanelProps) {
   const hasHeader = title || subtitle || actions;
   return (
-    <section className={`panel ${className}`}>
+    <section className={`panel ${className}`} style={style}>
       {hasHeader && (
         <header
           className="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-[var(--border)]"

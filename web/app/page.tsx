@@ -6,8 +6,7 @@ import { Server, KeyRound, Zap, RefreshCw, PlayCircle } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { useToast } from '../components/ui';
 import { PageHeader } from '../components/ui/PageHeader';
-import { Panel } from '../components/ui/Panel';
-import { Metric } from '../components/ui/Metric';
+import { Panel, Metric } from '../components/gateway';
 
 export default function OverviewPage() {
   const { t } = useI18n();

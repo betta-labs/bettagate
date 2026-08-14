@@ -1,8 +1,6 @@
 export * from './PageHeader';
 export * from './Card';
-export * from './Panel';
-export * from './Metric';
-export * from './Mono';
+export { Panel, Metric, Mono } from '../gateway';
 export * from './Badge';
 export * from './Button';
 export * from './Modal';

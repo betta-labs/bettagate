@@ -5,11 +5,8 @@ import { api, UsageSummary, UsageEvent, AppUsageSummary } from "../../lib/api";
 import { BarChart3, RefreshCw } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
-import { Panel } from "../../components/ui/Panel";
-import { Metric } from "../../components/ui/Metric";
-import { Mono } from "../../components/ui/Mono";
+import { Panel, Metric, Mono, DataTable, StatusPill } from "../../components/gateway";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { DataTable, StatusPill } from "../../components/gateway";
 
 function displayAppName(name?: string | null): string {
     if (!name || name === "unknown" || name === "*") return "—";

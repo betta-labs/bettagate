@@ -52,3 +52,12 @@
 - 不在 `panel` 内再加阴影或第二层边框。
 - 不用强调色渲染大面积背景（仅激活项左侧 2px 边线 + 浅底）。
 - 不为装饰引入 `chart-*` 之外的新颜色。
+
+## 5. 落地状态
+
+- **组件层**：`components/gateway/`（Panel / Metric / StatusPill / Mono +
+  DataTable / Toolbar / FieldRow / EmptyState / CodeBlock / Note）为设计系统
+  规范组件；全部页面已使用 `DataTable` + `StatusPill`，页头统一 `PageHeader`。
+- **兼容层**：`components/ui/` 保留 PageHeader / Card / Button / Modal /
+  EmptyState / LoadingSpinner / Toast；Panel / Metric / Mono 已收敛为
+  gateway 的再导出（新代码一律从 `components/gateway` 导入）。
