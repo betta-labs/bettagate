@@ -4,7 +4,7 @@ Instructions for humans and coding agents working on this repository.
 
 BettaGate is an **enterprise AI Gateway**: reliable, unified, OpenAI-compatible infrastructure for connecting, managing, routing, and observing multiple AI providers.
 
-Long-term direction: *the control layer for enterprise AI*.  
+Long-term direction: *the control layer for enterprise AI*.
 **v0.1 focus:** be an excellent Gateway first—not a full governance platform.
 
 ---
@@ -95,7 +95,7 @@ Emit UsageEvent                               UsageEvent
 
 | Area | Choice |
 |------|--------|
-| **Language** | Go 1.24+ |
+| **Language** | Go 1.26.5 |
 | **HTTP Router** | chi (stdlib-compatible) / stdlib `net/http` |
 | **Logging** | `slog` or `uber/zap` |
 | **Database** | PostgreSQL |
@@ -118,15 +118,15 @@ Emit UsageEvent                               UsageEvent
 ### 5.2 Implementation Order
 
 ```text
-Scaffold 
- → Domain entities/interfaces 
- → Provider interface 
- → OpenAI adapter 
- → Gateway pipeline 
+Scaffold
+ → Domain entities/interfaces
+ → Provider interface
+ → OpenAI adapter
+ → Gateway pipeline
  → Streaming (SSE)
- → Usage events 
- → PostgreSQL persistence 
- → Admin APIs 
+ → Usage events
+ → PostgreSQL persistence
+ → Admin APIs
  → Dashboard UI
 ```
 
