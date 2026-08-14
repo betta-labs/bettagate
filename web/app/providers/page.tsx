@@ -274,6 +274,7 @@ export default function ProvidersPage() {
                     gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
                     gap: "1rem",
                     marginBottom: "1.75rem",
+                    alignItems: "start",
                 }}
             >
                 <Card>

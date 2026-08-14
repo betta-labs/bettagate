@@ -226,6 +226,7 @@ export default function ModelsPage() {
                         gridTemplateColumns:
                             "repeat(auto-fill, minmax(280px, 1fr))",
                         gap: "1.25rem",
+                        alignItems: "start",
                     }}
                 >
                     {models.map((m) => (
@@ -235,7 +236,6 @@ export default function ModelsPage() {
                             style={{
                                 display: "flex",
                                 flexDirection: "column",
-                                justifyContent: "space-between",
                             }}
                         >
                             <div>
@@ -277,7 +277,7 @@ export default function ModelsPage() {
                                         fontSize: "0.75rem",
                                         color: "var(--muted-foreground)",
                                         fontFamily: "var(--font-mono)",
-                                        marginBottom: "1rem",
+                                        marginBottom: "0.5rem",
                                     }}
                                 >
                                     ID: {m.provider_model_id}
@@ -293,7 +293,7 @@ export default function ModelsPage() {
                                         flexDirection: "column",
                                         gap: "0.35rem",
                                         border: "1px solid var(--border)",
-                                        marginBottom: "1rem",
+                                        marginBottom: "0.5rem",
                                     }}
                                 >
                                     <div
@@ -364,7 +364,7 @@ export default function ModelsPage() {
 
                             <div
                                 style={{
-                                    paddingTop: "0.75rem",
+                                    paddingTop: "0.6rem",
                                     borderTop: "1px solid var(--border)",
                                     display: "flex",
                                     justifyContent: "flex-end",

@@ -89,6 +89,7 @@ export default function GuardrailsPage() {
                     gridTemplateColumns: "repeat(3, 1fr)",
                     gap: "1.25rem",
                     marginBottom: "2rem",
+                    alignItems: "start",
                 }}
             >
                 <div className="panel">

@@ -65,6 +65,7 @@ export default function ApplicationsPage() {
                     display: "grid",
                     gridTemplateColumns: "1fr 2fr",
                     gap: "1.5rem",
+                    alignItems: "start",
                 }}
             >
                 <div className="panel">
