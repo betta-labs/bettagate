@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,6 +19,31 @@ import (
 	"github.com/betta-labs/bettagate/internal/routing"
 	"github.com/betta-labs/bettagate/pkg/pii"
 )
+
+func TestIsClientGone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name string
+		ctx  context.Context
+		err  error
+		want bool
+	}{
+		{"canceled context, canceled error", ctx, context.Canceled, true},
+		{"canceled context, nil error", ctx, nil, true},
+		{"live context, canceled error", context.Background(), context.Canceled, true},
+		{"live context, unrelated error", context.Background(), errors.New("upstream 502"), false},
+		{"live context, nil error", context.Background(), nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isClientGone(tt.ctx, tt.err); got != tt.want {
+				t.Errorf("isClientGone() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 // capturingProvider records the exact ChatRequest the pipeline forwarded so
 // tests can assert field preservation after guardrail/PII processing.

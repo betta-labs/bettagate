@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -188,6 +189,13 @@ func (p *DataPipeline) getOrderedTargets(route *routing.ResolvedRoute) []routing
 		}
 	}
 	return route.Targets
+}
+
+// isClientGone reports whether the request context was canceled by the caller
+// (browser disconnect, gateway shutdown) rather than an upstream failure.
+// Client disconnects must not trip the circuit breaker or burn retries.
+func isClientGone(ctx context.Context, err error) bool {
+	return errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled
 }
 
 func (p *DataPipeline) GuardEngine() guardrail.Engine {
@@ -517,6 +525,10 @@ func (p *DataPipeline) ExecuteChat(
 
 			// Outbound call failed
 			statusCode := routing.ExtractStatusCode(chatErr)
+			if isClientGone(ctx, chatErr) {
+				p.emitErrorUsageEvent(pCtx, &target, req.Model, chatErr, time.Since(start).Milliseconds())
+				return nil, chatErr
+			}
 			p.breakers.Get(target.ProviderID).RecordFailure(statusCode)
 			p.metrics.RecordRequest(prov.Name(), req.Model, fmt.Sprintf("%d", statusCode), "upstream_error")
 			lastErr = chatErr
@@ -632,6 +644,10 @@ func (p *DataPipeline) ExecuteChatStream(
 		if streamErr != nil {
 			p.metrics.DecActiveRequests("gateway", req.Model)
 			statusCode := routing.ExtractStatusCode(streamErr)
+			if isClientGone(ctx, streamErr) {
+				lastErr = streamErr
+				break
+			}
 			p.breakers.Get(target.ProviderID).RecordFailure(statusCode)
 			p.metrics.RecordRequest(prov.Name(), req.Model, fmt.Sprintf("%d", statusCode), "upstream_error")
 			lastErr = streamErr
@@ -845,6 +861,9 @@ func (p *DataPipeline) ExecuteEmbeddings(
 
 			lastErr = embErr
 			statusCode := routing.ExtractStatusCode(embErr)
+			if isClientGone(ctx, embErr) {
+				break
+			}
 			cb.RecordFailure(statusCode)
 			observability.AddSpanEvent(ctx, "failover_triggered", map[string]string{
 				"provider": target.ProviderID, "status": fmt.Sprintf("%d", statusCode),
