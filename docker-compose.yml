@@ -26,6 +26,8 @@ services:
       dockerfile: Dockerfile
     container_name: bettagate-gateway
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8080:8080" # Data plane
       - "8081:8081" # Admin control plane & metrics

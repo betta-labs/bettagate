@@ -14,7 +14,7 @@ GOTEST         ?= $(GO) test -count=1
 GOFLAGS        ?=
 LDFLAGS        ?= -s -w
 
-.PHONY: help run dev build test tidy fmt fmt-check hooks migrate compose-up compose-down compose-logs docker-up docker-down clean
+.PHONY: help run dev build test verify-e2e tidy fmt fmt-check hooks migrate compose-up compose-down compose-logs docker-up docker-down clean
 
 help:
 	@echo "BettaGate Makefile Commands:"
@@ -22,6 +22,7 @@ help:
 	@echo "  make dev          - Run Go backend and Web dashboard"
 	@echo "  make build        - Compile Go binary to bin/bettagate"
 	@echo "  make test         - Run all backend Go tests"
+	@echo "  make verify-e2e   - Run end-to-end attribution verification against a live compose stack"
 	@echo "  make tidy         - Run go mod tidy"
 	@echo "  make fmt          - Format all Go files with gofmt"
 	@echo "  make fmt-check    - Fail if any Go file is not gofmt-formatted (CI check)"
@@ -44,6 +45,9 @@ build:
 
 test:
 	$(GOTEST) $(GOFLAGS) ./...
+
+verify-e2e:
+	$(GO) test $(GOFLAGS) ./tests/verify/... -count=1 -v
 
 tidy:
 	$(GO) mod tidy
