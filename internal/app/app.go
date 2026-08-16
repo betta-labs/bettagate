@@ -200,12 +200,13 @@ func New(cfg *config.Config) (*App, error) {
 	modelPrices := make(map[string]modelPriceEntry)
 	var modelPricesMu sync.RWMutex
 
-	priceLookup := func(ctx context.Context, modelID string) (float64, float64, bool) {
+	priceLookup := func(ctx context.Context, orgID, modelID string) (float64, float64, bool) {
 		if modelID == "" {
 			return 0, 0, false
 		}
+		cacheKey := orgID + "|" + modelID
 		modelPricesMu.RLock()
-		e, ok := modelPrices[modelID]
+		e, ok := modelPrices[cacheKey]
 		modelPricesMu.RUnlock()
 		if ok && time.Since(e.cachedAt) < priceCacheTTL {
 			return e.inputPrice, e.outputPrice, true
@@ -213,11 +214,11 @@ func New(cfg *config.Config) (*App, error) {
 
 		// 1. Check custom DB overrides in model_prices table
 		if modelpriceRepo != nil {
-			inp, out, found, err := modelpriceRepo.GetPriceResolvingOrg(ctx, "", modelID)
+			inp, out, found, err := modelpriceRepo.GetPriceResolvingOrg(ctx, orgID, modelID)
 			if err == nil && found {
 				e = modelPriceEntry{inputPrice: inp, outputPrice: out, cachedAt: time.Now()}
 				modelPricesMu.Lock()
-				modelPrices[modelID] = e
+				modelPrices[cacheKey] = e
 				modelPricesMu.Unlock()
 				return inp, out, true
 			}
@@ -229,7 +230,7 @@ func New(cfg *config.Config) (*App, error) {
 			if err == nil && m != nil && m.InputPrice != nil && m.OutputPrice != nil {
 				e = modelPriceEntry{inputPrice: *m.InputPrice, outputPrice: *m.OutputPrice, cachedAt: time.Now()}
 				modelPricesMu.Lock()
-				modelPrices[modelID] = e
+				modelPrices[cacheKey] = e
 				modelPricesMu.Unlock()
 				return e.inputPrice, e.outputPrice, true
 			}
@@ -239,7 +240,7 @@ func New(cfg *config.Config) (*App, error) {
 		if inp, out, found := provider.LookupModelDefaultPrice(modelID); found {
 			e = modelPriceEntry{inputPrice: inp, outputPrice: out, cachedAt: time.Now()}
 			modelPricesMu.Lock()
-			modelPrices[modelID] = e
+			modelPrices[cacheKey] = e
 			modelPricesMu.Unlock()
 			return inp, out, true
 		}

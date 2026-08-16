@@ -488,7 +488,7 @@ func TestPipeline_FailedRequestEmitsErrorUsageEvent(t *testing.T) {
 }
 
 func TestPipeline_UsageEventCarriesEstimatedCost(t *testing.T) {
-	priceLookup := func(_ context.Context, modelID string) (float64, float64, bool) {
+	priceLookup := func(_ context.Context, _, modelID string) (float64, float64, bool) {
 		if modelID != "m-gpt-4o" {
 			return 0, 0, false
 		}

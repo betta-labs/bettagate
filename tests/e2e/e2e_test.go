@@ -238,7 +238,7 @@ func TestE2E_UsageEvent_CarriesEstimatedCost(t *testing.T) {
 	defer upstream.Close()
 
 	// gpt-4o-ish pricing: $3 / 1M input, $15 / 1M output.
-	priceLookup := func(_ context.Context, modelID string) (float64, float64, bool) {
+	priceLookup := func(_ context.Context, _, modelID string) (float64, float64, bool) {
 		if modelID != "m-gpt-4o" {
 			return 0, 0, false
 		}

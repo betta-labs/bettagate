@@ -27,7 +27,7 @@ type ProviderLookupFunc func(providerID string) (provider.Provider, error)
 // PriceLookupFunc resolves a model's per-1M-token prices so the pipeline can
 // attach an honest estimated cost to UsageEvents. Returning ok=false leaves
 // EstimatedCost unset (usage is still recorded, cost is simply unknown).
-type PriceLookupFunc func(ctx context.Context, modelID string) (inputPrice, outputPrice float64, ok bool)
+type PriceLookupFunc func(ctx context.Context, orgID, modelID string) (inputPrice, outputPrice float64, ok bool)
 
 type DataPipeline struct {
 	piiEngine        pii.Engine
@@ -148,11 +148,11 @@ func (p *DataPipeline) sanitizeMessages(ctx context.Context, msgs []provider.Cha
 
 // estimateCost computes a usage cost estimate for a model, returning nil when
 // no price lookup is configured or the model has no registered prices.
-func (p *DataPipeline) estimateCost(ctx context.Context, modelID string, promptTokens, completionTokens int) *float64 {
+func (p *DataPipeline) estimateCost(ctx context.Context, orgID, modelID string, promptTokens, completionTokens int) *float64 {
 	if p.priceLookup == nil || modelID == "" {
 		return nil
 	}
-	inputPrice, outputPrice, ok := p.priceLookup(ctx, modelID)
+	inputPrice, outputPrice, ok := p.priceLookup(ctx, orgID, modelID)
 	if !ok {
 		return nil
 	}
@@ -513,7 +513,7 @@ func (p *DataPipeline) ExecuteChat(
 					OutputTokens:   resp.Usage.CompletionTokens,
 					TotalTokens:    resp.Usage.TotalTokens,
 					UsageAvailable: true,
-					EstimatedCost:  p.estimateCost(ctx, target.ModelID, resp.Usage.PromptTokens, resp.Usage.CompletionTokens),
+					EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, resp.Usage.PromptTokens, resp.Usage.CompletionTokens),
 					LatencyMs:      &latencyMs,
 					Status:         "success",
 					Currency:       "USD",
@@ -737,7 +737,7 @@ func (p *DataPipeline) ExecuteChatStream(
 				OutputTokens:   finalUsage.CompletionTokens,
 				TotalTokens:    finalUsage.TotalTokens,
 				UsageAvailable: true,
-				EstimatedCost:  p.estimateCost(ctx, activeTarget.ModelID, finalUsage.PromptTokens, finalUsage.CompletionTokens),
+				EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, activeTarget.ModelID, finalUsage.PromptTokens, finalUsage.CompletionTokens),
 				LatencyMs:      &latencyMs,
 				Status:         "success",
 				Currency:       "USD",
@@ -848,7 +848,7 @@ func (p *DataPipeline) ExecuteEmbeddings(
 					OutputTokens:   0,
 					TotalTokens:    resp.Usage.PromptTokens,
 					UsageAvailable: true,
-					EstimatedCost:  p.estimateCost(ctx, target.ModelID, resp.Usage.PromptTokens, 0),
+					EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, resp.Usage.PromptTokens, 0),
 					LatencyMs:      &latMs,
 					Status:         "success",
 					Currency:       "USD",
@@ -933,6 +933,10 @@ func (p *DataPipeline) emitErrorUsageEvent(pCtx *PipelineContext, target *routin
 	if target != nil {
 		evt.ProviderID = &target.ProviderID
 		evt.ModelID = &target.ModelID
+	} else if model != "" {
+		// No target resolved (retries exhausted / no healthy upstream): still
+		// record the requested model so the ledger stays explainable.
+		evt.ModelID = &model
 	}
 	p.emitUsageEvent(evt)
 }
@@ -954,7 +958,7 @@ func (p *DataPipeline) serveCachedResponse(ctx context.Context, pCtx *PipelineCo
 		OutputTokens:   cached.Usage.CompletionTokens,
 		TotalTokens:    cached.Usage.TotalTokens,
 		UsageAvailable: true,
-		EstimatedCost:  p.estimateCost(ctx, target.ModelID, cached.Usage.PromptTokens, cached.Usage.CompletionTokens),
+		EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, cached.Usage.PromptTokens, cached.Usage.CompletionTokens),
 		LatencyMs:      &latencyMs,
 		Status:         "success",
 		Currency:       "USD",
