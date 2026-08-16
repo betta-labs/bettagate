@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	domainApp "github.com/betta-labs/bettagate/internal/domain/application"
 	repoPostgres "github.com/betta-labs/bettagate/internal/repository/postgres"
 )
 
@@ -42,6 +43,7 @@ func TestSchemaMatchesCode(t *testing.T) {
 	webhooks := repoPostgres.NewWebhookRepository(pool)
 	budgets := repoPostgres.NewBudgetRepository(pool)
 	providers := repoPostgres.NewProviderRepository(pool, "test-master-secret-32-bytes-long!!")
+	applications := repoPostgres.NewApplicationRepository(pool)
 
 	defaultOrg := "00000000-0000-0000-0000-000000000001"
 	checks := []struct {
@@ -88,6 +90,21 @@ func TestSchemaMatchesCode(t *testing.T) {
 				return fmt.Errorf("usage_events.model_id is %s, want text", typ)
 			}
 			return nil
+		}},
+		{"application create roundtrip (INSERT column mismatch regression)", func() error {
+			app := &domainApp.Application{
+				OrgID:            defaultOrg,
+				Name:             fmt.Sprintf("schema-test-%d", time.Now().UnixNano()),
+				Status:           "active",
+				MonthlyBudgetUSD: new(float64),
+			}
+			if err := applications.Create(ctx, app); err != nil {
+				return err
+			}
+			if _, err := applications.GetByID(ctx, app.ID); err != nil {
+				return err
+			}
+			return applications.Delete(ctx, app.ID)
 		}},
 	}
 	for _, c := range checks {

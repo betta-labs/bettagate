@@ -45,7 +45,7 @@ func (r *ApplicationRepository) Create(ctx context.Context, app *domainApp.Appli
 		metaJSON = []byte("{}")
 	}
 	query := `
-		INSERT INTO applications (id, organization_id, name, type, description, status, metadata, created_at, updated_at)
+		INSERT INTO applications (id, organization_id, name, type, description, status, monthly_budget_usd, metadata, created_at, updated_at)
 		VALUES (COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2::uuid, $3, $4, $5,
 		        COALESCE(NULLIF($6, ''), 'active'), $7, $8, now(), now())
 		RETURNING ` + appColumns
