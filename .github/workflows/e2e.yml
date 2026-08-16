@@ -25,6 +25,8 @@ jobs:
           echo "gateway did not become healthy"; exit 1
       - name: Run backend tests (incl. E2E)
         run: go test ./...
+      - name: Verify attribution & budgets (acceptance)
+        run: go test ./tests/verify/... -count=1 -v
       - name: Verify web console responds
         run: |
           for i in $(seq 1 15); do

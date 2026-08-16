@@ -120,7 +120,7 @@ guide on the Overview page — it marks each step as complete:
 
 Acceptance: after step 4, the Usage page shows the real model you called, an
 application name (never `unknown` for new keys), and an explainable error code
-for any failed request. Run `make verify-e2e` against the compose stack to
+for any failed request. Run `make verify-attribution` against the compose stack to
 check this automatically.
 
 ### 3. Run Locally with Makefile

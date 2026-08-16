@@ -109,7 +109,7 @@ docker-compose up -d
 
 验收标准：第 4 步后，用量页显示真实调用的模型名、应用名（新 Key 不再出现
 `unknown`），失败请求带有可解释的 `error_code`。对 compose 栈执行
-`make verify-e2e` 可自动验证以上全部断言。
+`make verify-attribution` 可自动验证以上全部断言。
 
 ### 3. 本地开发与测试
 
