@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { api, Provider, APIKey, UsageSummary, UsageEvent, TimeseriesPoint, ModelEntity } from '../lib/api';
-import { Server, KeyRound, Zap, RefreshCw, PlayCircle } from 'lucide-react';
+import { api, Provider, APIKey, Application, UsageSummary, UsageEvent, TimeseriesPoint, ModelEntity } from '../lib/api';
+import { Server, KeyRound, Zap, RefreshCw, PlayCircle, LayoutGrid, Check } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { useToast } from '../components/ui';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -17,6 +17,7 @@ export default function OverviewPage() {
   const [recentEvents, setRecentEvents] = useState<UsageEvent[]>([]);
   const [timeseries, setTimeseries] = useState<TimeseriesPoint[]>([]);
   const [apiKeys, setApiKeys] = useState<APIKey[]>([]);
+  const [applications, setApplications] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Live Test State
@@ -31,13 +32,14 @@ export default function OverviewPage() {
   const loadData = async (isManual = false) => {
     if (isManual) setLoading(true);
     try {
-      const [sumRes, provRes, logsRes, tsRes, keysRes, modelsRes] = await Promise.all([
+      const [sumRes, provRes, logsRes, tsRes, keysRes, modelsRes, appsRes] = await Promise.all([
         api.getUsageSummary().catch(() => null),
         api.getProviders().catch(() => []),
         api.getRequestLogs(10).catch(() => []),
         api.getUsageTimeseries(14).catch(() => []),
         api.getAPIKeys().catch(() => []),
         api.getModels().catch(() => []),
+        api.getApplications().catch(() => []),
       ]);
       setSummary(sumRes);
       setProviders(provRes);
@@ -45,6 +47,7 @@ export default function OverviewPage() {
       setTimeseries(tsRes);
       setApiKeys(keysRes);
       setModels(modelsRes);
+      setApplications(appsRes);
       if (!testApiKey) {
         const withRaw = keysRes.find((k) => k.raw_key);
         if (withRaw?.raw_key) setTestApiKey(withRaw.raw_key);
@@ -137,33 +140,81 @@ export default function OverviewPage() {
           <span className="badge badge-active" style={{ fontSize: '0.7rem' }}>{t('overview.productionReady')}</span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0.85rem' }}>
-          <a href="/providers" style={{ textDecoration: 'none', color: 'inherit' }}>
-            <div style={{ padding: '0.85rem', borderRadius: 'var(--radius)', transition: 'all 0.12s ease', cursor: 'pointer', border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
-                <Server style={{ width: '16px', height: '16px', color: 'var(--muted-foreground)' }} />
-                <h4 style={{ fontSize: '0.85rem', fontWeight: 600 }}>{t('overview.onboarding.step1Title')}</h4>
+          {[
+            {
+              key: '1',
+              href: '/providers',
+              icon: Server,
+              done: providers.length > 0,
+              title: t('overview.onboarding.step1Title'),
+              desc: t('overview.onboarding.step1Desc'),
+            },
+            {
+              key: '2',
+              href: '/applications',
+              icon: LayoutGrid,
+              done: applications.length > 0,
+              title: t('overview.onboarding.step2Title'),
+              desc: t('overview.onboarding.step2Desc'),
+            },
+            {
+              key: '3',
+              href: '/api-keys',
+              icon: KeyRound,
+              done: apiKeys.length > 0,
+              title: t('overview.onboarding.step3Title'),
+              desc: t('overview.onboarding.step3Desc'),
+            },
+            {
+              key: '4',
+              href: '/usage',
+              icon: Zap,
+              done: (summary?.total_requests || 0) > 0,
+              title: t('overview.onboarding.step4Title'),
+              desc: t('overview.onboarding.step4Desc'),
+            },
+          ].map((step) => (
+            <a key={step.key} href={step.href} style={{ textDecoration: 'none', color: 'inherit' }}>
+              <div
+                style={{
+                  padding: '0.85rem',
+                  borderRadius: 'var(--radius)',
+                  transition: 'all 0.12s ease',
+                  cursor: 'pointer',
+                  border: `1px solid ${step.done ? 'var(--success)' : 'var(--border)'}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+                  <span
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: '50%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '0.7rem',
+                      fontWeight: 700,
+                      background: step.done ? 'var(--success-surface)' : 'var(--surface-sunken)',
+                      color: step.done ? 'var(--success)' : 'var(--muted-foreground)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {step.done ? (
+                      <Check style={{ width: 12, height: 12 }} />
+                    ) : (
+                      step.key
+                    )}
+                  </span>
+                  <step.icon style={{ width: 16, height: 16, color: 'var(--muted-foreground)', flexShrink: 0 }} />
+                  <h4 style={{ fontSize: '0.85rem', fontWeight: 600 }}>{step.title}</h4>
+                </div>
+                <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)', lineHeight: 1.35, marginLeft: '1.55rem' }}>
+                  {step.desc}
+                </p>
               </div>
-              <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)', lineHeight: 1.35 }}>{t('overview.onboarding.step1Desc')}</p>
-            </div>
-          </a>
-          <a href="/api-keys" style={{ textDecoration: 'none', color: 'inherit' }}>
-            <div style={{ padding: '0.85rem', borderRadius: 'var(--radius)', transition: 'all 0.12s ease', cursor: 'pointer', border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
-                <KeyRound style={{ width: '16px', height: '16px', color: 'var(--muted-foreground)' }} />
-                <h4 style={{ fontSize: '0.85rem', fontWeight: 600 }}>{t('overview.onboarding.step2Title')}</h4>
-              </div>
-              <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)', lineHeight: 1.35 }}>{t('overview.onboarding.step2Desc')}</p>
-            </div>
-          </a>
-          <a href="/usage" style={{ textDecoration: 'none', color: 'inherit' }}>
-            <div style={{ padding: '0.85rem', borderRadius: 'var(--radius)', transition: 'all 0.12s ease', cursor: 'pointer', border: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
-                <Zap style={{ width: '16px', height: '16px', color: 'var(--muted-foreground)' }} />
-                <h4 style={{ fontSize: '0.85rem', fontWeight: 600 }}>{t('overview.onboarding.step3Title')}</h4>
-              </div>
-              <p style={{ fontSize: '0.75rem', color: 'var(--muted-foreground)', lineHeight: 1.35 }}>{t('overview.onboarding.step3Desc')}</p>
-            </div>
-          </a>
+            </a>
+          ))}
         </div>
       </div>
 

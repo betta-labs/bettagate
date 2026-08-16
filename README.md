@@ -102,7 +102,28 @@ Access the Web Console at `http://localhost:3000`.
 > (≥ 32 bytes) — it encrypts provider credentials at rest and signs SSO
 > sessions. See [Configuration](#configuration) and [Security](#security).
 
-### 2. Run Locally with Makefile
+### 2. First request in 4 steps (verified path)
+
+Open the Web Console at `http://localhost:3000` and follow the onboarding
+guide on the Overview page — it marks each step as complete:
+
+1. **Configure Provider** — `/providers`: add an upstream (e.g. DeepSeek) and
+   a real API key. Selected models and 1:1 routing rules are auto-registered.
+2. **Create Application** — `/applications`: an application is the attribution
+   target for per-app cost tracking.
+3. **Create API Key** — `/api-keys`: create a key and bind it to the
+   application (keys without an explicit application attach to the org's
+   default application automatically).
+4. **Run a Live Test** — use the Live Playground on the Overview page to send
+   a request, then check `/usage`: the model name, the application name,
+   success/error status and estimated cost must match what you sent.
+
+Acceptance: after step 4, the Usage page shows the real model you called, an
+application name (never `unknown` for new keys), and an explainable error code
+for any failed request. Run `make verify-e2e` against the compose stack to
+check this automatically.
+
+### 3. Run Locally with Makefile
 
 ```bash
 # Run tests
@@ -112,7 +133,7 @@ make test
 make run
 ```
 
-### 3. Use OpenAI Python SDK
+### 4. Use OpenAI Python SDK
 
 ```python
 from openai import OpenAI
@@ -130,6 +151,10 @@ response = client.chat.completions.create(
 
 print(response.choices[0].message.content)
 ```
+
+> **v0.1 scope**: BettaGate is an excellent gateway first. Complex budgets,
+> SSO/SCIM, full RBAC, MCP gateway and SaaS billing are deliberately out of
+> scope until real usage data says otherwise.
 
 ---
 
