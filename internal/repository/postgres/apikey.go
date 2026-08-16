@@ -256,10 +256,11 @@ func (r *APIKeyRepository) Update(ctx context.Context, key *apikey.APIKey) error
 		UPDATE api_keys SET
 			name = COALESCE(NULLIF($2, ''), name),
 			monthly_budget_usd = COALESCE($3, monthly_budget_usd),
-			project_id = COALESCE($4, project_id)
+			project_id = COALESCE($4, project_id),
+			application_id = COALESCE($5::uuid, application_id)
 		WHERE id = $1::uuid
 	`
-	if _, err := r.pool.Exec(ctx, query, key.ID, key.Name, key.MonthlyBudgetUSD, key.ProjectID); err != nil {
+	if _, err := r.pool.Exec(ctx, query, key.ID, key.Name, key.MonthlyBudgetUSD, key.ProjectID, key.AppID); err != nil {
 		return fmt.Errorf("apikey: update failed: %w", err)
 	}
 	return nil

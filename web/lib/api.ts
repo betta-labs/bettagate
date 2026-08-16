@@ -275,7 +275,7 @@ export const api = {
 
   // API Keys
   getAPIKeys: () => request<{ data: APIKey[] }>('/api-keys').then(r => r.data || []),
-  createAPIKey: (k: { organization_id?: string; name: string; key_prefix?: string }) =>
+  createAPIKey: (k: { organization_id?: string; name: string; key_prefix?: string; application_id?: string }) =>
     request<APIKey & { raw_key?: string }>('/api-keys', { method: 'POST', body: JSON.stringify({ organization_id: DEFAULT_ORG_ID, ...k }) }),
   revokeAPIKey: (id: string) => request<{ message: string }>(`/api-keys?id=${id}`, { method: 'DELETE' }),
 

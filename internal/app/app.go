@@ -18,6 +18,7 @@ import (
 
 	"github.com/betta-labs/bettagate/internal/cache"
 	"github.com/betta-labs/bettagate/internal/config"
+	domainApp "github.com/betta-labs/bettagate/internal/domain/application"
 	domainAudit "github.com/betta-labs/bettagate/internal/domain/audit"
 	domainPrompt "github.com/betta-labs/bettagate/internal/domain/prompt"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
@@ -29,6 +30,7 @@ import (
 	"github.com/betta-labs/bettagate/internal/provider"
 	"github.com/betta-labs/bettagate/internal/provider/openai"
 	_ "github.com/betta-labs/bettagate/internal/provider/register" // wire all provider constructors
+	repoPostgres "github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/betta-labs/bettagate/internal/routing"
 	serverHandler "github.com/betta-labs/bettagate/internal/server/handler"
 	"github.com/betta-labs/bettagate/internal/webhook"
@@ -710,6 +712,9 @@ func New(cfg *config.Config) (*App, error) {
 			providerH.SetAutoRouting(routingRepo, modelRepo, resolver)
 			providerH.SetValidator(validateProviderConfig)
 			apikeyH := serverHandler.NewAPIKeyHandler(apikeyRepo)
+			apikeyH.SetDefaultApplicationResolver(func(ctx context.Context, orgID string) (*string, error) {
+				return ensureDefaultApplication(ctx, applicationRepo, orgID)
+			})
 			routingH := serverHandler.NewRoutingHandler(routingRepo, resolver)
 			usageH := serverHandler.NewUsageHandler(usageRepo)
 			modelH := serverHandler.NewModelHandler(modelRepo)
@@ -922,4 +927,29 @@ func (a *App) Run() error {
 		}
 		return nil
 	}
+}
+
+const defaultApplicationName = "Default Application"
+
+// ensureDefaultApplication returns the organization's default application,
+// creating it lazily on first use. Every API key is attached to an application
+// (explicit or default) so usage attribution never has an empty
+// application_id.
+func ensureDefaultApplication(ctx context.Context, appRepo *repoPostgres.ApplicationRepository, orgID string) (*string, error) {
+	if appRepo == nil || orgID == "" {
+		return nil, nil
+	}
+	apps, err := appRepo.ListByOrgID(ctx, orgID)
+	if err == nil {
+		for _, a := range apps {
+			if a.Name == defaultApplicationName {
+				return &a.ID, nil
+			}
+		}
+	}
+	app := &domainApp.Application{OrgID: orgID, Name: defaultApplicationName, Status: "active"}
+	if err := appRepo.Create(ctx, app); err != nil {
+		return nil, fmt.Errorf("app: create default application failed: %w", err)
+	}
+	return &app.ID, nil
 }

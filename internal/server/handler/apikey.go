@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -13,11 +14,20 @@ import (
 )
 
 type APIKeyHandler struct {
-	repo *postgres.APIKeyRepository
+	repo              *postgres.APIKeyRepository
+	resolveDefaultApp func(ctx context.Context, orgID string) (*string, error)
 }
 
 func NewAPIKeyHandler(repo *postgres.APIKeyRepository) *APIKeyHandler {
 	return &APIKeyHandler{repo: repo}
+}
+
+// SetDefaultApplicationResolver wires a function that returns the organization's
+// default application (creating it lazily). Keys created without an explicit
+// application are attached to it so usage attribution never has empty
+// application_id.
+func (h *APIKeyHandler) SetDefaultApplicationResolver(fn func(ctx context.Context, orgID string) (*string, error)) {
+	h.resolveDefaultApp = fn
 }
 
 type createAPIKeyRequest struct {
@@ -65,9 +75,16 @@ func (h *APIKeyHandler) Create(w http.ResponseWriter, r *http.Request) {
 		prefix = auth.DefaultKeyPrefix
 	}
 
+	appID := req.AppID
+	if appID == nil && h.resolveDefaultApp != nil {
+		if id, err := h.resolveDefaultApp(r.Context(), req.OrgID); err == nil && id != nil {
+			appID = id
+		}
+	}
+
 	keyEntity := &domainAPIKey.APIKey{
 		OrgID:            req.OrgID,
-		AppID:            req.AppID,
+		AppID:            appID,
 		ProjectID:        req.ProjectID,
 		Name:             req.Name,
 		KeyPrefix:        prefix,
@@ -145,6 +162,7 @@ type updateAPIKeyRequest struct {
 	Name             string   `json:"name,omitempty"`
 	MonthlyBudgetUSD *float64 `json:"monthly_budget_usd,omitempty"`
 	ProjectID        *string  `json:"project_id,omitempty"`
+	ApplicationID    *string  `json:"application_id,omitempty"`
 }
 
 func (h *APIKeyHandler) Update(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +195,10 @@ func (h *APIKeyHandler) Update(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
 		return
 	}
-	updated := &domainAPIKey.APIKey{ID: id, Name: req.Name, MonthlyBudgetUSD: req.MonthlyBudgetUSD, ProjectID: req.ProjectID}
+	updated := &domainAPIKey.APIKey{
+		ID: id, Name: req.Name, MonthlyBudgetUSD: req.MonthlyBudgetUSD,
+		ProjectID: req.ProjectID, AppID: req.ApplicationID,
+	}
 	if err := h.repo.Update(r.Context(), updated); err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "update_failed")
 		return

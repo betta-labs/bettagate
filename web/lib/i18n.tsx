@@ -194,6 +194,8 @@ const en = {
   'apikeys.nameRequired': 'Key name is required',
   'apikeys.generateFailed': 'Failed to generate key',
   'apikeys.revokeConfirm': 'Revoke API key "{name}"? This cannot be undone.',
+  'apikeys.application': 'Application',
+  'apikeys.defaultApp': 'Default Application',
   // Guardrails
   'guardrails.title': 'Guardrails & Prompt Defense',
   'guardrails.subtitle': 'Configure real-time prompt injection, jailbreak defense, and content compliance rules.',
@@ -516,6 +518,8 @@ const zh: Record<string, string> = {
   'apikeys.nameRequired': '请填写密钥名称',
   'apikeys.generateFailed': '密钥生成失败',
   'apikeys.revokeConfirm': '吊销 API Key "{name}"？此操作不可撤销。',
+  'apikeys.application': '应用',
+  'apikeys.defaultApp': '默认应用',
   // Guardrails
   'guardrails.title': '安全护栏与提示词防护',
   'guardrails.subtitle': '配置实时提示词注入、越狱防护与内容合规规则。',

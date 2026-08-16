@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { api, APIKey } from "../../lib/api";
+import { api, APIKey, Application } from "../../lib/api";
 import { Plus, KeyRound, Copy, Check, Trash2 } from "lucide-react";
 import { useI18n } from "../../lib/i18n";
 import {
@@ -19,6 +19,7 @@ export default function APIKeysPage() {
     const { t } = useI18n();
     const toast = useToast();
     const [keys, setKeys] = useState<APIKey[]>([]);
+    const [applications, setApplications] = useState<Application[]>([]);
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
     const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
@@ -28,6 +29,7 @@ export default function APIKeysPage() {
     const [name, setName] = useState("");
     const [prefix, setPrefix] = useState("sk-betta-live");
     const [monthlyBudget, setMonthlyBudget] = useState("");
+    const [applicationId, setApplicationId] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
     const fetchKeys = async () => {
@@ -44,6 +46,9 @@ export default function APIKeysPage() {
 
     useEffect(() => {
         fetchKeys();
+        api.getApplications()
+            .then(setApplications)
+            .catch(() => setApplications([]));
     }, []);
 
     const handleCreate = async (e: React.FormEvent) => {
@@ -58,6 +63,7 @@ export default function APIKeysPage() {
             const res = await api.createAPIKey({
                 name,
                 key_prefix: prefix,
+                ...(applicationId ? { application_id: applicationId } : {}),
                 ...(monthlyBudget
                     ? { monthly_budget_usd: parseFloat(monthlyBudget) }
                     : {}),
@@ -68,6 +74,7 @@ export default function APIKeysPage() {
             setShowModal(false);
             setName("");
             setMonthlyBudget("");
+            setApplicationId("");
             fetchKeys();
             toast.success(t("common.saved"));
         } catch (err: any) {
@@ -289,6 +296,18 @@ export default function APIKeysPage() {
                                         : t("apikeys.unlimited"),
                             },
                             {
+                                key: "application",
+                                header: t("apikeys.application"),
+                                render: (k: APIKey) => {
+                                    const app = applications.find(
+                                        (a) => a.id === k.application_id,
+                                    );
+                                    return app
+                                        ? app.name
+                                        : t("apikeys.defaultApp");
+                                },
+                            },
+                            {
                                 key: "status",
                                 header: t("common.status"),
                                 render: (k: APIKey) => (
@@ -386,6 +405,32 @@ export default function APIKeysPage() {
                             placeholder={t("apikeys.namePlaceholder")}
                             required
                         />
+                    </div>
+
+                    <div>
+                        <label
+                            style={{
+                                fontSize: "0.8rem",
+                                fontWeight: 600,
+                                color: "var(--muted-foreground)",
+                                display: "block",
+                                marginBottom: "0.3rem",
+                            }}
+                        >
+                            {t("apikeys.application")}
+                        </label>
+                        <select
+                            className="input"
+                            value={applicationId}
+                            onChange={(e) => setApplicationId(e.target.value)}
+                        >
+                            <option value="">{t("apikeys.defaultApp")}</option>
+                            {applications.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                    {a.name}
+                                </option>
+                            ))}
+                        </select>
                     </div>
 
                     <div
