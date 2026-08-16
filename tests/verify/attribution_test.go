@@ -139,6 +139,25 @@ func stackUp() bool {
 	return resp.StatusCode == http.StatusOK
 }
 
+// deleteModelRoutes removes routing rules for a match_model so repeated runs
+// (or runs after a gateway restart) never resolve to a stale provider.
+func deleteModelRoutes(c *apiClient, model string) {
+	var res struct {
+		Data []struct {
+			ID         string `json:"id"`
+			MatchModel string `json:"match_model"`
+		} `json:"data"`
+	}
+	if err := c.get(adminBase+"/routing/rules", &res); err != nil {
+		return
+	}
+	for _, r := range res.Data {
+		if r.MatchModel == model {
+			_ = c.del(adminBase + "/routing/rules/" + r.ID)
+		}
+	}
+}
+
 type usageRow struct {
 	ModelID       *string  `json:"model_id"`
 	AppID         *string  `json:"application_id"`
@@ -155,6 +174,7 @@ func TestAttributionEndToEnd(t *testing.T) {
 
 	srv, mockCalls := startMockUpstream(t)
 	c := newAPIClient()
+	deleteModelRoutes(c, "verify-model")
 
 	// 1. Application
 	var app struct {
