@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"encoding/csv"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -129,6 +131,60 @@ func (h *UsageHandler) GetAppBreakdown(w http.ResponseWriter, r *http.Request) {
 		rows = []*domainUsage.UsageSummary{}
 	}
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": rows})
+}
+
+// ExportAppsCSV streams the per-application usage rollup as CSV for finance /
+// owners who need reports rather than the console UI.
+func (h *UsageHandler) ExportAppsCSV(w http.ResponseWriter, r *http.Request) {
+	orgID := r.URL.Query().Get("organization_id")
+	if orgID == "" || orgID == "*" {
+		orgID = defaultOrgID
+	}
+	if !gwMiddleware.OrgAllowed(r.Context(), orgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+			"you do not have access to this organization", "forbidden")
+		return
+	}
+	if h.repo == nil {
+		http.Error(w, "usage repository unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	now := time.Now()
+	from := now.AddDate(0, 0, -30)
+	to := now
+	if v := r.URL.Query().Get("from"); v != "" {
+		if parsed, err := time.Parse(time.RFC3339, v); err == nil {
+			from = parsed
+		}
+	}
+	if v := r.URL.Query().Get("to"); v != "" {
+		if parsed, err := time.Parse(time.RFC3339, v); err == nil {
+			to = parsed
+		}
+	}
+
+	rows, err := h.repo.GetAppBreakdown(r.Context(), orgID, from, to)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="usage-apps.csv"`)
+	cw := csv.NewWriter(w)
+	defer cw.Flush()
+	_ = cw.Write([]string{"application", "requests", "prompt_tokens", "completion_tokens", "total_tokens", "cost_usd"})
+	for _, s := range rows {
+		_ = cw.Write([]string{
+			s.AppName,
+			strconv.FormatInt(s.TotalRequests, 10),
+			strconv.FormatInt(s.TotalPromptTokens, 10),
+			strconv.FormatInt(s.TotalCompletionTokens, 10),
+			strconv.FormatInt(s.TotalTokens, 10),
+			fmt.Sprintf("%.4f", s.TotalCost),
+		})
+	}
 }
 
 func (h *UsageHandler) GetTimeseries(w http.ResponseWriter, r *http.Request) {

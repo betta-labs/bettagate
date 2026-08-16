@@ -8,6 +8,8 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { Panel, Metric, Mono, DataTable, StatusPill } from "../../components/gateway";
 import { EmptyState } from "../../components/ui/EmptyState";
 
+const apiBase = process.env.NEXT_PUBLIC_ADMIN_API || "/api/v1";
+
 function displayAppName(name?: string | null): string {
     if (!name || name === "unknown" || name === "*") return "—";
     return name;
@@ -131,6 +133,15 @@ export default function UsagePage() {
             <Panel
                 title={t("usage.costByApp")}
                 style={{ marginBottom: "1.5rem" }}
+                actions={
+                    <a
+                        href={`${apiBase}/usage/apps/export?organization_id=*`}
+                        className="btn btn-secondary"
+                        style={{ fontSize: "0.75rem", padding: "0.3rem 0.6rem" }}
+                    >
+                        {t("usage.exportCsv")}
+                    </a>
+                }
             >
                 {appBreakdown.length === 0 ? (
                     <p

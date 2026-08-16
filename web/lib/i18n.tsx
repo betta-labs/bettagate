@@ -319,6 +319,7 @@ const en = {
   'usage.privacyNote': 'No raw prompts or completions stored by default',
   'usage.noLogsDesc': 'No request logs recorded yet. Send a request to see audit telemetry.',
   'usage.totalLabel': 'total',
+  'usage.exportCsv': 'Export CSV',
   // Prompts
   'prompts.title': 'Prompt Templates',
   'prompts.subtitle': 'Versioned templates with {{variable}} placeholders. Send X-BettaGate-Prompt-ID to inject.',
@@ -645,6 +646,7 @@ const zh: Record<string, string> = {
   'usage.privacyNote': '默认不存储原始 Prompt 与补全内容',
   'usage.noLogsDesc': '暂无请求日志。发送请求后即可看到审计遥测。',
   'usage.totalLabel': '合计',
+  'usage.exportCsv': '导出 CSV',
   // Prompts
   'prompts.title': '提示词模板',
   'prompts.subtitle': '带 {{variable}} 占位符的版本化模板。发送 X-BettaGate-Prompt-ID 头注入。',

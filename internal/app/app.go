@@ -810,6 +810,7 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/usage/summary", usageH.GetSummary)
 				r.Get("/usage/requests", usageH.GetEvents)
 				r.Get("/usage/apps", usageH.GetAppBreakdown)
+				r.Get("/usage/apps/export", usageH.ExportAppsCSV)
 				r.Get("/usage/timeseries", usageH.GetTimeseries)
 				r.Get("/usage/projects", usageH.GetProjectBreakdown)
 
