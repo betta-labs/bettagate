@@ -15,7 +15,13 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Start BettaGate stack
-        run: docker compose up -d --build
+        run: |
+          docker compose up -d --build || {
+            echo "=== first attempt failed; retrying after teardown ==="
+            docker compose down -v
+            docker compose up -d --build
+          }
+          docker compose ps
       - name: Wait for gateway health
         run: |
           for i in $(seq 1 30); do
@@ -34,6 +40,11 @@ jobs:
             sleep 2
           done
           echo "web console did not become ready"; exit 1
+      - name: Collect stack diagnostics (on failure)
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=300 gateway web postgres
       - name: Shutdown
         if: always()
         run: docker compose down -v
