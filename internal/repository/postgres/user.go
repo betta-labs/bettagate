@@ -249,7 +249,7 @@ func (r *UserRepository) IsOrgAdmin(ctx context.Context, userID, orgID string) (
 		}
 		return false, fmt.Errorf("user: check org admin failed: %w", err)
 	}
-	return role == "admin", nil
+	return role == "admin" || role == "org_admin", nil
 }
 
 func (r *UserRepository) UpsertOAuthIdentity(ctx context.Context, userID, provider, providerUserID, providerEmail string) error {

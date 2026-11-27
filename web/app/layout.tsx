@@ -21,11 +21,13 @@ import {
   FolderKanban,
   ExternalLink,
   LogOut,
-  User,
+  Sparkles,
+  User as UserIcon,
+  ClipboardCheck,
   Menu,
   X,
 } from 'lucide-react';
-import { api, User as UserType } from '../lib/api';
+import { api, getActiveOrgID, Organization, setActiveOrgID, User as UserType } from '../lib/api';
 import { I18nProvider, LanguageSwitcher, useI18n } from '../lib/i18n';
 import { ToastProvider } from '../components/ui/Toast';
 
@@ -35,6 +37,7 @@ const navSections = [
     titleKey: 'nav.section.workspace',
     items: [
       { nameKey: 'nav.overview',      href: '/',             icon: LayoutDashboard },
+      { nameKey: 'nav.playground',    href: '/playground',   icon: Sparkles },
       { nameKey: 'nav.applications',  href: '/applications', icon: LayoutGrid },
       { nameKey: 'nav.projects',      href: '/projects',     icon: FolderKanban },
     ],
@@ -56,6 +59,7 @@ const navSections = [
       { nameKey: 'nav.webhooks',    href: '/webhooks',    icon: Bell },
       { nameKey: 'nav.prompts',      href: '/prompts',     icon: FileText },
       { nameKey: 'nav.usage',       href: '/usage',       icon: BarChart3 },
+      { nameKey: 'nav.audit',       href: '/audit',       icon: ClipboardCheck },
     ],
   },
   {
@@ -71,12 +75,30 @@ function Shell({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<UserType | null>(null);
+  const [orgs, setOrgs] = useState<Organization[]>([]);
+  const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [healthy, setHealthy] = useState<boolean | null>(null);
 
   useEffect(() => {
-    api.getMe().then(u => setCurrentUser(u)).catch(() => setCurrentUser(null));
+    setSelectedOrgId(getActiveOrgID());
+    api.getMe().then(u => {
+      setCurrentUser(u);
+      api.getOrganizations().then(list => {
+        setOrgs(list);
+        if (list.length > 0 && !list.some(o => o.id === getActiveOrgID())) {
+          setActiveOrgID(list[0].id);
+          setSelectedOrgId(list[0].id);
+        }
+      }).catch(() => setOrgs([]));
+    }).catch(() => setCurrentUser(null));
   }, []);
+
+  const handleOrgChange = (orgId: string) => {
+    setActiveOrgID(orgId);
+    setSelectedOrgId(orgId);
+    window.location.reload();
+  };
 
   // Close sidebar on route change (mobile)
   useEffect(() => {
@@ -107,12 +129,39 @@ function Shell({ children }: { children: React.ReactNode }) {
     window.location.href = '/login';
   };
 
-  const isActive = (href: string) =>
-    href === '/' ? pathname === '/' : pathname.startsWith(href);
-
-  const SidebarContent = () => (
-    <>
-      {/* Logo — ink mark on paper, no gradient */}
+	  const isActive = (href: string) =>
+	    href === '/' ? pathname === '/' : pathname.startsWith(href);
+	
+	  const isItemVisible = (href: string) => {
+	    if (!currentUser) return false;
+	    const role = currentUser.global_role;
+	    if (role === 'admin') return true;
+	    
+	    // System section is admin only
+	    if (href === '/organizations') return false;
+	    
+	    if (role === 'team_leader') {
+	      // Team leaders see everything except system
+	      return true;
+	    }
+	    
+	    if (role === 'member' || role === 'user') {
+	      // Members see overview, playground, models, api keys, prompts, usage
+	      const allowed = ['/', '/playground', '/models', '/api-keys', '/prompts', '/usage'];
+	      return allowed.includes(href);
+	    }
+	    
+	    if (role === 'viewer') {
+	      const allowed = ['/', '/playground', '/models', '/usage'];
+	      return allowed.includes(href);
+	    }
+	    
+	    return false;
+	  };
+	
+	  const SidebarContent = () => (
+	    <>
+	      {/* Logo — ink mark on paper, no gradient */}
       <div className="flex items-center gap-2.5 px-1 pb-4 mb-1 border-b border-[var(--sidebar-border)]">
         <div
           className="flex items-center justify-center flex-shrink-0"
@@ -144,27 +193,46 @@ function Shell({ children }: { children: React.ReactNode }) {
         </button>
       </div>
 
+      {/* Organization Context Selector */}
+      {orgs.length > 0 && (
+        <div className="px-1 pb-3 mb-2 border-b border-[var(--sidebar-border)]">
+          <p className="eyebrow px-1 pb-1">{t('layout.organization')}</p>
+          <select
+            className="form-select"
+            value={selectedOrgId}
+            onChange={(e) => handleOrgChange(e.target.value)}
+            style={{ fontSize: '0.78rem', padding: '0.35rem 0.5rem' }}
+          >
+            {orgs.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* Nav Menu */}
       <nav className="flex-1 overflow-y-auto flex flex-col gap-4 pt-1">
         {navSections.map(sec => (
           <div key={sec.titleKey}>
             <p className="eyebrow px-2 pb-1.5">{t(sec.titleKey)}</p>
-            <div className="flex flex-col gap-0.5">
-              {sec.items.map(item => {
-                const Icon = item.icon;
-                const active = isActive(item.href);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={`nav-link${active ? ' active' : ''}`}
-                  >
-                    <Icon style={{ width: 15, height: 15, flexShrink: 0 }} strokeWidth={2} />
-                    {t(item.nameKey)}
-                  </Link>
-                );
-              })}
-            </div>
+	            <div className="flex flex-col gap-0.5">
+	              {sec.items.filter(item => isItemVisible(item.href)).map(item => {
+	                const Icon = item.icon;
+	                const active = isActive(item.href);
+	                return (
+	                  <Link
+	                    key={item.href}
+	                    href={item.href}
+	                    className={`nav-link${active ? ' active' : ''}`}
+	                  >
+	                    <Icon style={{ width: 15, height: 15, flexShrink: 0 }} strokeWidth={2} />
+	                    {t(item.nameKey)}
+	                  </Link>
+	                );
+	              })}
+	            </div>
           </div>
         ))}
       </nav>
@@ -175,7 +243,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <div className="flex items-center justify-between px-2 py-1.5 rounded-[var(--radius-md)]" style={{ background: 'var(--sidebar-accent)' }}>
             <div className="flex items-center gap-2 min-w-0">
               <div className="flex items-center justify-center flex-shrink-0" style={{ width: 26, height: 26, borderRadius: 'var(--radius-sm)', background: 'var(--card)', border: '1px solid var(--border)' }}>
-                <User style={{ width: 12, height: 12, color: 'var(--accent)' }} />
+                <UserIcon style={{ width: 12, height: 12, color: 'var(--accent)' }} />
               </div>
               <div className="min-w-0">
                 <p className="font-semibold text-[0.78rem] truncate" style={{ color: 'var(--sidebar-accent-foreground)' }}>

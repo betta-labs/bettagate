@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2, Send, Lock } from "lucide-react";
-import { api, WebhookEndpoint } from "../../lib/api";
+import { api, getErrorMessage, WebhookEndpoint } from "../../lib/api";
 import { useToast } from "../../components/ui";
 import { useI18n } from "../../lib/i18n";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -19,17 +19,17 @@ export default function WebhooksPage() {
     const [url, setUrl] = useState("");
     const [secret, setSecret] = useState("");
 
-    const loadEndpoints = () => {
+    const loadEndpoints = useCallback(() => {
         setLoading(true);
         api.getWebhooks()
             .then((res) => setEndpoints(res))
-            .catch((err) => toast.error(err.message))
+            .catch((err: unknown) => toast.error(getErrorMessage(err)))
             .finally(() => setLoading(false));
-    };
+    }, [toast]);
 
     useEffect(() => {
         loadEndpoints();
-    }, []);
+    }, [loadEndpoints]);
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -42,8 +42,8 @@ export default function WebhooksPage() {
             setUrl("");
             setSecret("");
             loadEndpoints();
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err));
         }
     };
 
@@ -56,8 +56,8 @@ export default function WebhooksPage() {
             await api.deleteWebhook(id);
             toast.success(t("common.deleted"));
             loadEndpoints();
-        } catch (err: any) {
-            toast.error(err.message || t("common.deleteFailed"));
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err, t("common.deleteFailed")));
         }
     };
 
@@ -65,8 +65,8 @@ export default function WebhooksPage() {
         try {
             const res = await api.testWebhook({ url: epUrl, secret: epSecret });
             toast.success(`${t("webhooks.testDispatched")} ${res.url}`);
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err));
         }
     };
 
@@ -112,7 +112,7 @@ export default function WebhooksPage() {
                             {t("webhooks.name")}
                         </label>
                         <input
-                            className="input-field"
+                            className="input"
                             type="text"
                             placeholder={t("webhooks.namePlaceholder")}
                             value={name}
@@ -133,7 +133,7 @@ export default function WebhooksPage() {
                             {t("webhooks.payloadUrl")}
                         </label>
                         <input
-                            className="input-field"
+                            className="input"
                             type="url"
                             placeholder="https://hooks.slack.com/services/..."
                             value={url}
@@ -154,7 +154,7 @@ export default function WebhooksPage() {
                             {t("webhooks.secretKey")}
                         </label>
                         <input
-                            className="input-field"
+                            className="input"
                             type="password"
                             placeholder="secret_wh_key..."
                             value={secret}

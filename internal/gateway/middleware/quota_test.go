@@ -7,55 +7,71 @@ import (
 	"testing"
 )
 
-func quotaTestContext(orgID, keyID, appID string) context.Context {
+func quotaTestContext(orgID, projectID, appID, keyID string) context.Context {
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, ContextKeyOrgID, orgID)
-	if keyID != "" {
-		ctx = context.WithValue(ctx, ContextKeyAPIKeyID, keyID)
+	if projectID != "" {
+		ctx = context.WithValue(ctx, ContextKeyProjectID, projectID)
 	}
 	if appID != "" {
 		ctx = context.WithValue(ctx, ContextKeyAppID, appID)
 	}
+	if keyID != "" {
+		ctx = context.WithValue(ctx, ContextKeyAPIKeyID, keyID)
+	}
 	return ctx
 }
 
-func runQuota(t *testing.T, snap *QuotaSnapshot, orgID, keyID, appID string) *httptest.ResponseRecorder {
+func runQuota(t *testing.T, snap *QuotaSnapshot, orgID, projectID, appID, keyID string) *httptest.ResponseRecorder {
 	t.Helper()
-	getter := func(_ context.Context, _, _, _ string) (*QuotaSnapshot, error) { return snap, nil }
+	getter := func(_ context.Context, _, _, _, _ string) (*QuotaSnapshot, error) { return snap, nil }
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	handler := QuotaMiddleware(getter)(next)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", nil)
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req.WithContext(quotaTestContext(orgID, keyID, appID)))
+	handler.ServeHTTP(rec, req.WithContext(quotaTestContext(orgID, projectID, appID, keyID)))
 	return rec
 }
 
 func TestQuotaMiddleware_MultiLevelHardLimits(t *testing.T) {
-	// Key exceeded -> 429 (even when app/org have room).
+	// Key exceeded -> 429 (even when project/app/org have room).
 	rec := runQuota(t, &QuotaSnapshot{
-		Key: &QuotaLevel{Budget: 100, Spend: 105, Set: true},
-		App: &QuotaLevel{Budget: 1000, Spend: 10, Set: true},
-		Org: &QuotaLevel{Budget: 10000, Spend: 100, Set: true},
-	}, "org-1", "key-1", "app-1")
+		Key:     &QuotaLevel{Budget: 100, Spend: 105, Set: true},
+		App:     &QuotaLevel{Budget: 1000, Spend: 10, Set: true},
+		Project: &QuotaLevel{Budget: 5000, Spend: 20, Set: true},
+		Org:     &QuotaLevel{Budget: 10000, Spend: 100, Set: true},
+	}, "org-1", "proj-1", "app-1", "key-1")
 	if rec.Code != http.StatusTooManyRequests {
 		t.Errorf("key over budget: expected 429, got %d", rec.Code)
 	}
 
 	// Key under, app exceeded -> 429.
 	rec = runQuota(t, &QuotaSnapshot{
-		Key: &QuotaLevel{Budget: 100, Spend: 10, Set: true},
-		App: &QuotaLevel{Budget: 50, Spend: 51, Set: true},
-		Org: &QuotaLevel{Budget: 10000, Spend: 100, Set: true},
-	}, "org-1", "key-1", "app-1")
+		Key:     &QuotaLevel{Budget: 100, Spend: 10, Set: true},
+		App:     &QuotaLevel{Budget: 50, Spend: 51, Set: true},
+		Project: &QuotaLevel{Budget: 5000, Spend: 20, Set: true},
+		Org:     &QuotaLevel{Budget: 10000, Spend: 100, Set: true},
+	}, "org-1", "proj-1", "app-1", "key-1")
 	if rec.Code != http.StatusTooManyRequests {
 		t.Errorf("app over budget: expected 429, got %d", rec.Code)
 	}
 
-	// Key/app under, org exceeded -> 429.
+	// Key/app under, project exceeded -> 429.
+	rec = runQuota(t, &QuotaSnapshot{
+		Key:     &QuotaLevel{Budget: 100, Spend: 10, Set: true},
+		App:     &QuotaLevel{Budget: 500, Spend: 20, Set: true},
+		Project: &QuotaLevel{Budget: 1000, Spend: 1200, Set: true},
+		Org:     &QuotaLevel{Budget: 10000, Spend: 100, Set: true},
+	}, "org-1", "proj-1", "app-1", "key-1")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Errorf("project over budget: expected 429, got %d", rec.Code)
+	}
+
+	// Key/app/project under, org exceeded -> 429.
 	rec = runQuota(t, &QuotaSnapshot{
 		Key: &QuotaLevel{Budget: 100, Spend: 10, Set: true},
 		Org: &QuotaLevel{Budget: 50, Spend: 60, Set: true},
-	}, "org-1", "key-1", "")
+	}, "org-1", "", "", "key-1")
 	if rec.Code != http.StatusTooManyRequests {
 		t.Errorf("org over budget: expected 429, got %d", rec.Code)
 	}
@@ -67,7 +83,7 @@ func TestQuotaMiddleware_SoftWarningAndPass(t *testing.T) {
 		Key:       &QuotaLevel{Budget: 100, Spend: 85, Set: true},
 		Org:       &QuotaLevel{Budget: 1000, Spend: 10, Set: true},
 		SoftRatio: 0.8,
-	}, "org-1", "key-1", "")
+	}, "org-1", "", "", "key-1")
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 at soft threshold, got %d", rec.Code)
 	}
@@ -80,7 +96,7 @@ func TestQuotaMiddleware_SoftWarningAndPass(t *testing.T) {
 		Key:       &QuotaLevel{Budget: 100, Spend: 50, Set: true},
 		Org:       &QuotaLevel{Budget: 1000, Spend: 10, Set: true},
 		SoftRatio: 0.8,
-	}, "org-1", "key-1", "")
+	}, "org-1", "", "", "key-1")
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 under soft threshold, got %d", rec.Code)
 	}
@@ -89,7 +105,7 @@ func TestQuotaMiddleware_SoftWarningAndPass(t *testing.T) {
 	}
 
 	// Nil snapshot disables enforcement.
-	rec = runQuota(t, nil, "org-1", "key-1", "")
+	rec = runQuota(t, nil, "org-1", "", "", "key-1")
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200 with nil snapshot, got %d", rec.Code)
 	}

@@ -41,16 +41,76 @@ func extractRouteMetadata(r *http.Request) map[string]string {
 		// Go canonicalizes header keys (X-BettaGate-Tier -> X-Bettagate-Tier),
 		// so match case-insensitively.
 		lower := strings.ToLower(name)
-		if !strings.HasPrefix(lower, bettaGateHeaderPrefixLower) {
-			continue
+		if strings.HasPrefix(lower, bettaGateHeaderPrefixLower) {
+			key := strings.TrimPrefix(lower, bettaGateHeaderPrefixLower)
+			if meta == nil {
+				meta = make(map[string]string)
+			}
+			meta[key] = values[0]
+		} else if lower == "x-bettatag" {
+			if meta == nil {
+				meta = make(map[string]string)
+			}
+			meta["tag"] = values[0]
 		}
-		key := strings.TrimPrefix(lower, bettaGateHeaderPrefixLower)
-		if meta == nil {
-			meta = make(map[string]string)
-		}
-		meta[key] = values[0]
 	}
 	return meta
+}
+
+func buildPipelineContext(r *http.Request, reqID, reqUser string) *pipeline.PipelineContext {
+	if reqID == "" {
+		reqID = chiMiddleware.GetReqID(r.Context())
+	}
+	orgID := gwMiddleware.OrgIDFromContext(r.Context())
+	if orgID == "" {
+		// Fallback for dev / unauthenticated requests
+		orgID = "*"
+	}
+	apiKeyID := gwMiddleware.APIKeyIDFromContext(r.Context())
+	appIDStr := gwMiddleware.AppIDFromContext(r.Context())
+	projectIDStr := gwMiddleware.ProjectIDFromContext(r.Context())
+	apiKey := gwMiddleware.APIKeyFromContext(r.Context())
+
+	var appID, projectID, keyIDPtr, userIDPtr *string
+	if appIDStr != "" {
+		appID = &appIDStr
+	}
+	if projectIDStr != "" {
+		projectID = &projectIDStr
+	}
+	if apiKeyID != "" {
+		keyIDPtr = &apiKeyID
+	}
+	userVal := strings.TrimSpace(r.Header.Get("X-BettaGate-User-ID"))
+	if userVal == "" {
+		userVal = strings.TrimSpace(reqUser)
+	}
+	if userVal != "" {
+		userIDPtr = &userVal
+	}
+
+	headers := make(map[string]string)
+	for name, values := range r.Header {
+		if len(values) == 0 {
+			continue
+		}
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "x-betta-") || strings.HasPrefix(lower, bettaGateHeaderPrefixLower) {
+			headers[lower] = values[0]
+		}
+	}
+
+	return &pipeline.PipelineContext{
+		OrgID:     orgID,
+		ProjectID: projectID,
+		AppID:     appID,
+		APIKeyID:  keyIDPtr,
+		UserID:    userIDPtr,
+		APIKey:    apiKey,
+		RequestID: reqID,
+		Headers:   headers,
+		Metadata:  extractRouteMetadata(r),
+	}
 }
 
 func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Request) {
@@ -77,31 +137,7 @@ func (h *PipelineChatHandler) ChatCompletions(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Extract identity from auth middleware context
-	orgID := gwMiddleware.OrgIDFromContext(r.Context())
-	if orgID == "" {
-		// Fallback for dev / unauthenticated requests
-		orgID = "*"
-	}
-	apiKeyID := gwMiddleware.APIKeyIDFromContext(r.Context())
-	appIDStr := gwMiddleware.AppIDFromContext(r.Context())
-
-	var appID *string
-	if appIDStr != "" {
-		appID = &appIDStr
-	}
-	var keyIDPtr *string
-	if apiKeyID != "" {
-		keyIDPtr = &apiKeyID
-	}
-
-	pCtx := &pipeline.PipelineContext{
-		OrgID:     orgID,
-		AppID:     appID,
-		APIKeyID:  keyIDPtr,
-		RequestID: reqID,
-		Metadata:  extractRouteMetadata(r),
-	}
+	pCtx := buildPipelineContext(r, reqID, body.User)
 
 	preq := body.toProviderRequest()
 	if preq.Stream {
@@ -308,29 +344,7 @@ func (h *PipelineChatHandler) Embeddings(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	orgID := gwMiddleware.OrgIDFromContext(r.Context())
-	if orgID == "" {
-		orgID = "*"
-	}
-	apiKeyID := gwMiddleware.APIKeyIDFromContext(r.Context())
-	appIDStr := gwMiddleware.AppIDFromContext(r.Context())
-
-	var appID *string
-	if appIDStr != "" {
-		appID = &appIDStr
-	}
-	var keyIDPtr *string
-	if apiKeyID != "" {
-		keyIDPtr = &apiKeyID
-	}
-
-	pCtx := &pipeline.PipelineContext{
-		OrgID:     orgID,
-		AppID:     appID,
-		APIKeyID:  keyIDPtr,
-		RequestID: reqID,
-		Metadata:  extractRouteMetadata(r),
-	}
+	pCtx := buildPipelineContext(r, reqID, "")
 
 	preq := &provider.EmbeddingRequest{
 		Model:          body.Model,
@@ -347,6 +361,61 @@ func (h *PipelineChatHandler) Embeddings(w http.ResponseWriter, r *http.Request)
 
 	latency := time.Since(start).Milliseconds()
 	h.logInfo("pipeline embeddings ok",
+		logger.String("request_id", reqID),
+		logger.String("model", body.Model),
+		logger.Int64("latency_ms", latency),
+	)
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+type rerankRequest struct {
+	Model     string   `json:"model"`
+	Query     string   `json:"query"`
+	Documents []string `json:"documents"`
+	TopN      int      `json:"top_n,omitempty"`
+}
+
+func (h *PipelineChatHandler) Rerank(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	reqID := r.Header.Get("X-Request-ID")
+	if reqID == "" {
+		reqID = chiMiddleware.GetReqID(r.Context())
+	}
+	ctx, _ := observability.ExtractTraceContext(r.Context(), r)
+	ctx, _ = observability.StartSpan(ctx, "gateway.rerank")
+	defer observability.EndSpan(ctx)
+
+	var body rerankRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
+		return
+	}
+
+	if body.Model == "" {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "model is required", "missing_model")
+		return
+	}
+
+	pCtx := buildPipelineContext(r, reqID, "")
+
+	preq := &provider.RerankRequest{
+		Model:     body.Model,
+		Query:     body.Query,
+		Documents: body.Documents,
+		TopN:      body.TopN,
+	}
+
+	resp, err := h.Pipeline.ExecuteRerank(ctx, pCtx, preq)
+	if err != nil {
+		h.logError("pipeline rerank failed", logger.String("request_id", reqID), logger.Err(err))
+		normalize.WriteGatewayError(w, r, err)
+		return
+	}
+
+	latency := time.Since(start).Milliseconds()
+	h.logInfo("pipeline rerank ok",
 		logger.String("request_id", reqID),
 		logger.String("model", body.Model),
 		logger.Int64("latency_ms", latency),

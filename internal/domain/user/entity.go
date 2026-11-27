@@ -7,7 +7,7 @@ type User struct {
 	Email      string    `json:"email"`
 	Name       string    `json:"name"`
 	AvatarURL  string    `json:"avatar_url"`
-	GlobalRole string    `json:"global_role"` // admin, user, viewer
+	GlobalRole string    `json:"global_role"` // admin, team_leader, user, viewer
 	Status     string    `json:"status"`      // active, disabled
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -23,7 +23,7 @@ type OAuthIdentity struct {
 }
 
 // OrgMember is a user's membership in an organization with the org-scoped
-// role (member | admin).
+// role (admin | team_leader | member).
 type OrgMember struct {
 	UserID   string    `json:"user_id"`
 	Email    string    `json:"email"`

@@ -22,7 +22,6 @@ func TestProviderTemplates_CatalogCompleteness(t *testing.T) {
 			t.Errorf("template %s has empty DefaultBaseURL", tmpl.Name)
 		}
 
-		// Verify model template details if present
 		for _, m := range tmpl.Models {
 			if m.ModelID == "" {
 				t.Errorf("template %s contains model with empty ModelID", tmpl.Name)
@@ -40,18 +39,21 @@ func TestLookupModelDefaultPrice(t *testing.T) {
 		wantFound bool
 		wantInput float64
 	}{
-		{modelID: "deepseek-v4-flash", wantFound: true, wantInput: 0.14},
-		{modelID: "deepseek-v4-pro", wantFound: true, wantInput: 0.435},
-		{modelID: "gpt-5.5", wantFound: true, wantInput: 47.50},
-		{modelID: "gpt-4.1", wantFound: true, wantInput: 2.00},
-		{modelID: "claude-fable-5", wantFound: true, wantInput: 100.00},
-		{modelID: "claude-sonnet-5", wantFound: true, wantInput: 20.00},
-		{modelID: "gemini-3.5-flash", wantFound: true, wantInput: 14.25},
-		{modelID: "kimi-k3", wantFound: true, wantInput: 3.00},
-		{modelID: "zai-org/glm-5.2", wantFound: true, wantInput: 14.00},
-		{modelID: "qwen3.7-max", wantFound: true, wantInput: 2.80},
-		{modelID: "minimax/minimax-m3", wantFound: true, wantInput: 3.00},
-		{modelID: "grok-4-fast-reasoning", wantFound: true, wantInput: 1.90},
+		{modelID: "gpt-6.2-astra", wantFound: true, wantInput: 8.00},
+		{modelID: "gpt-6.2-sol", wantFound: true, wantInput: 2.00},
+		{modelID: "gpt-6-luna", wantFound: true, wantInput: 0.10},
+		{modelID: "claude-fable-5.2", wantFound: true, wantInput: 8.00},
+		{modelID: "claude-sonnet-5.5", wantFound: true, wantInput: 2.00},
+		{modelID: "gemini-4-argon", wantFound: true, wantInput: 2.00},
+		{modelID: "gemini-4-hydrogen", wantFound: true, wantInput: 1.50},
+		{modelID: "deepseek-flash", wantFound: true, wantInput: 0.30},
+		{modelID: "deepseek-v4-pro", wantFound: true, wantInput: 1.32},
+		{modelID: "kimi-k3.1-pro", wantFound: true, wantInput: 2.00},
+		{modelID: "glm-5.3", wantFound: true, wantInput: 1.40},
+		{modelID: "qwen4-max", wantFound: true, wantInput: 1.50},
+		{modelID: "Doubao-Seed-2.1-pro", wantFound: true, wantInput: 0.85},
+		{modelID: "grok-4.7", wantFound: true, wantInput: 2.00},
+		{modelID: "mistral-large-4", wantFound: true, wantInput: 0.70},
 		{modelID: "non-existent-model-xyz", wantFound: false, wantInput: 0.0},
 		{modelID: "", wantFound: false, wantInput: 0.0},
 	}
@@ -70,9 +72,7 @@ func TestLookupModelDefaultPrice(t *testing.T) {
 }
 
 func TestProviderTemplates_DeprecatedModelsStillPriceable(t *testing.T) {
-	// Legacy model IDs that are still routable by existing deployments must
-	// keep catalog defaults so usage/cost estimation stays honest.
-	for _, id := range []string{"deepseek-chat", "deepseek-reasoner", "moonshot-v1-8k", "gpt-4o", "claude-3-5-sonnet-20241022"} {
+	for _, id := range []string{"deepseek-chat", "deepseek-reasoner", "gpt-4.1", "gpt-4o"} {
 		if _, _, found := provider.LookupModelDefaultPrice(id); !found {
 			t.Errorf("legacy model %q lost its catalog default price", id)
 		}

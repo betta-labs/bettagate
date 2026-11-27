@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	domainApp "github.com/betta-labs/bettagate/internal/domain/application"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/go-chi/chi/v5"
@@ -116,6 +117,15 @@ func (h *ApplicationHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	existing, gErr := h.repo.GetByID(r.Context(), id)
+	if gErr != nil || existing == nil {
+		normalize.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "application not found", "not_found")
+		return
+	}
+	if !gwMiddleware.OrgCanWrite(r.Context(), existing.OrgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error", "org admin role required for this operation", "forbidden")
+		return
+	}
 	var req upsertApplicationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
@@ -139,6 +149,15 @@ func (h *ApplicationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	existing, gErr := h.repo.GetByID(r.Context(), id)
+	if gErr != nil || existing == nil {
+		normalize.WriteError(w, r, http.StatusNotFound, "invalid_request_error", "application not found", "not_found")
+		return
+	}
+	if !gwMiddleware.OrgCanWrite(r.Context(), existing.OrgID) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error", "org admin role required for this operation", "forbidden")
+		return
+	}
 	if err := h.repo.Delete(r.Context(), id); err != nil {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", err.Error(), "delete_failed")
 		return

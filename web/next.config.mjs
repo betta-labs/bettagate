@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  transpilePackages: ['lightningcss'],
   async rewrites() {
     const backend = process.env.ADMIN_API_SERVER || (process.env.NODE_ENV === 'production' ? 'http://gateway:8081' : 'http://localhost:8081');
     const dataPlane = process.env.DATA_PLANE_SERVER || (process.env.NODE_ENV === 'production' ? 'http://gateway:8080' : 'http://localhost:8080');

@@ -1,8 +1,10 @@
 package pipeline
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -10,9 +12,11 @@ import (
 	"time"
 
 	"github.com/betta-labs/bettagate/internal/cache"
+	domainAPIKey "github.com/betta-labs/bettagate/internal/domain/apikey"
 	domainPrompt "github.com/betta-labs/bettagate/internal/domain/prompt"
 	domainRouting "github.com/betta-labs/bettagate/internal/domain/routing"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/observability"
 	"github.com/betta-labs/bettagate/internal/provider"
 	"github.com/betta-labs/bettagate/internal/provider/mock"
@@ -77,6 +81,21 @@ func (c *capturingProvider) ChatStream(context.Context, *provider.ChatRequest) (
 	return ch, nil
 }
 func (c *capturingProvider) Embeddings(context.Context, *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
+	return nil, nil
+}
+func (c *capturingProvider) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:       true,
+		Stream:     true,
+		Embeddings: true,
+		Rerank:     true,
+		Vision:     true,
+		Tools:      true,
+		Reasoning:  true,
+		JSONMode:   true,
+	}
+}
+func (c *capturingProvider) Rerank(context.Context, *provider.RerankRequest) (*provider.RerankResponse, error) {
 	return nil, nil
 }
 func (c *capturingProvider) LastRequest() *provider.ChatRequest {
@@ -594,5 +613,168 @@ func TestDataPipelineEndToEnd(t *testing.T) {
 	text := metrics.RenderPrometheusText()
 	if !strings.Contains(text, "gateway_requests_total") {
 		t.Errorf("expected gateway_requests_total metric, got: %s", text)
+	}
+}
+
+type splitPIIStreamProvider struct {
+	capturingProvider
+}
+
+func (s *splitPIIStreamProvider) ChatStream(context.Context, *provider.ChatRequest) (<-chan provider.StreamEvent, error) {
+	ch := make(chan provider.StreamEvent, 4)
+	ch <- provider.StreamEvent{
+		Content:  "Reply to [EMA",
+		RawChunk: []byte(`{"choices":[{"delta":{"content":"Reply to [EMA"}}]}`),
+	}
+	ch <- provider.StreamEvent{
+		Content:  "IL_1] now",
+		RawChunk: []byte(`{"choices":[{"delta":{"content":"IL_1] now"}}]}`),
+	}
+	ch <- provider.StreamEvent{
+		FinishReason: "stop",
+		Usage:        &provider.Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+	}
+	close(ch)
+	return ch, nil
+}
+
+func TestPipeline_UnifiedPluginMaskHeaderAndUserAttribution(t *testing.T) {
+	p, usageChan, capProv := newTestPipeline(nil)
+	user := "alice@acme.com"
+	tokenUsage := &gwMiddleware.TokenUsage{}
+	ctx := context.WithValue(context.Background(), gwMiddleware.ContextKeyTokenUsage, tokenUsage)
+
+	req := &provider.ChatRequest{
+		Model: "gpt-4o",
+		Messages: []provider.ChatMessage{
+			{Role: "user", Content: "Reach me at alice@acme.com"},
+		},
+	}
+	pCtx := &PipelineContext{
+		OrgID:     "org-corp-1",
+		RequestID: "req-mask-1",
+		UserID:    &user,
+		Headers:   map[string]string{"x-betta-pii-action": "mask"},
+	}
+
+	if _, err := p.ExecuteChat(ctx, pCtx, req); err != nil {
+		t.Fatalf("ExecuteChat failed: %v", err)
+	}
+
+	forwarded := capProv.LastRequest()
+	if forwarded == nil || !strings.Contains(forwarded.Messages[0].Content, "al***@acme.com") {
+		t.Fatalf("expected masked email forwarded via PIIPlugin, got %+v", forwarded)
+	}
+	if tokenUsage.Get() != 5 {
+		t.Errorf("expected RecordTokens to record 5 tokens, got %d", tokenUsage.Get())
+	}
+
+	evt := <-usageChan
+	if evt.UserID == nil || *evt.UserID != "alice@acme.com" {
+		t.Errorf("expected UserID alice@acme.com, got %v", evt.UserID)
+	}
+	if evt.Metadata["anonymized_prompt"] == "" {
+		t.Errorf("expected anonymized_prompt in usage metadata")
+	}
+}
+
+func TestPipeline_StreamRestoresSplitPIIAndClearsRawChunk(t *testing.T) {
+	resolver := routing.NewMemoryResolver()
+	resolver.RegisterRule(&domainRouting.Rule{
+		OrgID:      "org-corp-1",
+		MatchModel: "gpt-4o",
+		Strategy:   domainRouting.StrategyExplicit,
+	}, []routing.RouteTarget{
+		{ProviderID: "prov-split", ModelID: "gpt-4o", UpstreamModel: "gpt-4o", Priority: 1},
+	})
+	prov := &splitPIIStreamProvider{}
+	usageChan := make(chan *domainUsage.UsageEvent, 10)
+	metrics := observability.NewMetrics()
+	p := NewDataPipeline(nil, resolver, func(id string) (provider.Provider, error) {
+		return prov, nil
+	}, metrics, usageChan, nil, nil)
+
+	tokenUsage := &gwMiddleware.TokenUsage{}
+	ctx := context.WithValue(context.Background(), gwMiddleware.ContextKeyTokenUsage, tokenUsage)
+
+	ch, err := p.ExecuteChatStream(ctx, &PipelineContext{
+		OrgID:     "org-corp-1",
+		RequestID: "req-stream-split",
+	}, &provider.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []provider.ChatMessage{{Role: "user", Content: "Mail alice@example.com"}},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteChatStream failed: %v", err)
+	}
+
+	var out strings.Builder
+	for ev := range ch {
+		if len(ev.RawChunk) > 0 && strings.Contains(string(ev.RawChunk), "[EMA") {
+			t.Fatalf("stale RawChunk leaked un-restored placeholder: %s", string(ev.RawChunk))
+		}
+		out.WriteString(ev.Content)
+	}
+	if out.String() != "Reply to alice@example.com now" {
+		t.Errorf("expected restored stream text, got %q", out.String())
+	}
+	if tokenUsage.Get() != 15 {
+		t.Errorf("expected TPM RecordTokens=15 from stream, got %d", tokenUsage.Get())
+	}
+	prom := metrics.RenderPrometheusText()
+	if !strings.Contains(prom, "gateway_ttft_ms") {
+		t.Errorf("expected gateway_ttft_ms observed during stream")
+	}
+}
+
+func TestPipeline_ExecuteRawGovernanceAndSSEUsageTap(t *testing.T) {
+	p, usageChan, _ := newTestPipeline(nil)
+
+	// 1. Governance denies disallowed model on /v1/messages
+	deniedErr := p.checkGovernance(&PipelineContext{
+		OrgID: "org-corp-1",
+		APIKey: &domainAPIKey.APIKey{
+			AllowedModels: []string{"claude-3-5-sonnet"},
+		},
+	}, "gpt-4o")
+	if deniedErr == nil {
+		t.Fatal("expected governance error")
+	}
+
+	// 2. Non-buffering SSE tap extracts usage on stream close
+	tokenUsage := &gwMiddleware.TokenUsage{}
+	ctx := context.WithValue(context.Background(), gwMiddleware.ContextKeyTokenUsage, tokenUsage)
+
+	sseStream := strings.Join([]string{
+		"event: message_start",
+		`data: {"type":"message_start","message":{"usage":{"input_tokens":120,"cache_read_input_tokens":30}}}`,
+		"",
+		"event: message_delta",
+		`data: {"type":"message_delta","usage":{"output_tokens":45}}`,
+		"",
+	}, "\n")
+
+	resp, err := p.ExecuteRaw(ctx, &PipelineContext{
+		OrgID:     "org-corp-1",
+		RequestID: "req-raw-1",
+	}, "gpt-4o", "anthropic_messages", func(_ provider.Provider, _ string) (*provider.RawResponse, error) {
+		return &provider.RawResponse{
+			StatusCode:  200,
+			ContentType: "text/event-stream",
+			Body:        io.NopCloser(bytes.NewBufferString(sseStream)),
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("ExecuteRaw failed: %v", err)
+	}
+	_, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if tokenUsage.Get() != 195 {
+		t.Errorf("expected raw SSE tap RecordTokens=195, got %d", tokenUsage.Get())
+	}
+	evt := <-usageChan
+	if !evt.UsageAvailable || evt.InputTokens != 150 || evt.OutputTokens != 45 {
+		t.Errorf("unexpected raw usage event: %+v", evt)
 	}
 }

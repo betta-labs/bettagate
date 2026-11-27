@@ -35,9 +35,12 @@ const (
 )
 
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	TotalTokens         int `json:"total_tokens"`
+	CachedInputTokens   int `json:"cached_input_tokens,omitempty"`
+	CacheCreationTokens int `json:"cache_creation_tokens,omitempty"`
+	ReasoningTokens     int `json:"reasoning_tokens,omitempty"`
 }
 
 type FunctionCall struct {
@@ -155,6 +158,25 @@ type EmbeddingResponse struct {
 	Usage  Usage           `json:"usage"`
 }
 
+type RerankRequest struct {
+	Model         string   `json:"model"`
+	UpstreamModel string   `json:"-"` // Resolved physical model ID
+	Query         string   `json:"query"`
+	Documents     []string `json:"documents"`
+	TopN          int      `json:"top_n,omitempty"`
+}
+
+type RerankResult struct {
+	Index          int     `json:"index"`
+	RelevanceScore float64 `json:"relevance_score"`
+}
+
+type RerankResponse struct {
+	Model string         `json:"model"`
+	Data  []RerankResult `json:"data"`
+	Usage Usage          `json:"usage"`
+}
+
 type AudioTranscriptionRequest struct {
 	Model         string   `json:"model"`
 	UpstreamModel string   `json:"-"`
@@ -244,11 +266,48 @@ type RawResponsesProvider interface {
 	RawResponses(ctx context.Context, req *RawRequest) (*RawResponse, error)
 }
 
+// DiscoveredModel represents a live model descriptor returned by an upstream
+// provider's model listing endpoint (e.g. GET /v1/models).
+type DiscoveredModel struct {
+	ID                string  `json:"id"`
+	DisplayName       string  `json:"display_name,omitempty"`
+	OwnedBy           string  `json:"owned_by,omitempty"`
+	Created           int64   `json:"created,omitempty"`
+	ContextWindow     int     `json:"context_window,omitempty"`
+	InputPrice        float64 `json:"input_price,omitempty"`
+	OutputPrice       float64 `json:"output_price,omitempty"`
+	AlreadyRegistered bool    `json:"already_registered,omitempty"`
+}
+
+// ModelDiscoveryProvider is an optional interface implemented by adapters that
+// support querying live model catalogs from upstream APIs.
+type ModelDiscoveryProvider interface {
+	Provider
+	ListModels(ctx context.Context) ([]DiscoveredModel, error)
+}
+
+type Capabilities struct {
+	Chat             bool `json:"chat"`
+	Stream           bool `json:"stream"`
+	Tools            bool `json:"tools"`
+	Vision           bool `json:"vision"`
+	JSONMode         bool `json:"json_mode"`
+	Reasoning        bool `json:"reasoning"`
+	Embeddings       bool `json:"embeddings"`
+	Audio            bool `json:"audio"`
+	Images           bool `json:"images"`
+	Transcription    bool `json:"transcription"`
+	Rerank           bool `json:"rerank"`
+	MaxContextTokens int  `json:"max_context_tokens,omitempty"`
+}
+
 type Provider interface {
 	ID() string
 	Name() string
 	Type() ProviderType
+	Capabilities() Capabilities
 	Chat(ctx context.Context, req *ChatRequest) (*ChatResponse, error)
 	ChatStream(ctx context.Context, req *ChatRequest) (<-chan StreamEvent, error)
 	Embeddings(ctx context.Context, req *EmbeddingRequest) (*EmbeddingResponse, error)
+	Rerank(ctx context.Context, req *RerankRequest) (*RerankResponse, error)
 }

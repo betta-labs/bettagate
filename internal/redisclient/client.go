@@ -1,114 +1,106 @@
-// Package redisclient provides a lightweight, zero-dependency Redis RESP
-// client shared by gateway infrastructure (rate limiting, circuit state,
-// semantic cache).
+// Package redisclient provides a pooled, production-ready Redis client
+// wrapping github.com/redis/go-redis/v9 with fail-fast timeouts so gateway
+// data-plane features (distributed rate limiting, TPM, concurrency leases,
+// circuit state, spend counters, and semantic cache) degrade gracefully when
+// Redis is temporarily unreachable.
 package redisclient
 
 import (
-	"fmt"
-	"net"
-	"strconv"
+	"context"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
-// Client is a minimal Redis client supporting raw RESP commands. It keeps a
-// single connection, serializes commands, and fails fast (150ms) so callers
-// can degrade gracefully when Redis is unavailable.
+const (
+	defaultPoolSize     = 50
+	defaultMinIdleConns = 5
+	defaultDialTimeout  = 200 * time.Millisecond
+	defaultIOTimeout    = 200 * time.Millisecond
+)
+
+// Client wraps a pooled go-redis Universal/Client instance.
 type Client struct {
-	addr    string
-	timeout time.Duration
-	mu      sync.Mutex
-	conn    net.Conn
+	rdb *redis.Client
 }
 
-func NewClient(addr string) *Client {
-	if addr == "" {
+// ParseOptions constructs go-redis Options from either a redis:// / rediss://
+// URL or a plain host:port address, applying fast fail timeouts and pool sizing.
+func ParseOptions(addrOrURL, password string, db, poolSize int) (*redis.Options, error) {
+	addrOrURL = strings.TrimSpace(addrOrURL)
+	if addrOrURL == "" {
+		return nil, nil
+	}
+
+	var opts *redis.Options
+	if strings.HasPrefix(addrOrURL, "redis://") || strings.HasPrefix(addrOrURL, "rediss://") {
+		parsed, err := redis.ParseURL(addrOrURL)
+		if err != nil {
+			return nil, err
+		}
+		opts = parsed
+	} else {
+		opts = &redis.Options{
+			Addr: addrOrURL,
+		}
+	}
+
+	if password != "" && opts.Password == "" {
+		opts.Password = password
+	}
+	if db > 0 && opts.DB == 0 {
+		opts.DB = db
+	}
+	if poolSize <= 0 {
+		poolSize = defaultPoolSize
+	}
+	opts.PoolSize = poolSize
+	if opts.MinIdleConns == 0 {
+		opts.MinIdleConns = defaultMinIdleConns
+	}
+	opts.DialTimeout = defaultDialTimeout
+	opts.ReadTimeout = defaultIOTimeout
+	opts.WriteTimeout = defaultIOTimeout
+	opts.MaxRetries = 1
+	return opts, nil
+}
+
+// NewClient initializes a pooled Redis client from a URL or host:port.
+// Returns nil if addrOrURL is empty or invalid.
+func NewClient(addrOrURL string) *Client {
+	return NewClientWithConfig(addrOrURL, "", 0, defaultPoolSize)
+}
+
+// NewClientWithConfig initializes a pooled Redis client with explicit config overrides.
+func NewClientWithConfig(addrOrURL, password string, db, poolSize int) *Client {
+	opts, err := ParseOptions(addrOrURL, password, db, poolSize)
+	if err != nil || opts == nil {
 		return nil
 	}
-	return &Client{
-		addr:    addr,
-		timeout: 150 * time.Millisecond,
-	}
+	return &Client{rdb: redis.NewClient(opts)}
 }
 
-func (c *Client) getConn() (net.Conn, error) {
-	if c.conn != nil {
-		return c.conn, nil
+// Raw returns the underlying pooled *redis.Client for typed commands & Lua scripts.
+func (c *Client) Raw() *redis.Client {
+	if c == nil {
+		return nil
 	}
-	conn, err := net.DialTimeout("tcp", c.addr, c.timeout)
-	if err != nil {
-		return nil, err
-	}
-	c.conn = conn
-	return conn, nil
+	return c.rdb
 }
 
-func (c *Client) closeConn() {
-	if c.conn != nil {
-		c.conn.Close()
-		c.conn = nil
+// Ping verifies Redis connectivity within a short deadline.
+func (c *Client) Ping(ctx context.Context) error {
+	if c == nil || c.rdb == nil {
+		return nil
 	}
+	return c.rdb.Ping(ctx).Err()
 }
 
-// Do executes a raw Redis command using the RESP protocol and returns the raw
-// response payload. On a Redis error reply (-ERR) it returns an error.
-func (c *Client) Do(args ...string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	conn, err := c.getConn()
-	if err != nil {
-		return "", err
+// Close releases pooled connections cleanly on gateway shutdown.
+func (c *Client) Close() error {
+	if c == nil || c.rdb == nil {
+		return nil
 	}
-
-	_ = conn.SetDeadline(time.Now().Add(c.timeout))
-
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("*%d\r\n", len(args)))
-	for _, arg := range args {
-		sb.WriteString(fmt.Sprintf("$%d\r\n%s\r\n", len(arg), arg))
-	}
-
-	if _, err := conn.Write([]byte(sb.String())); err != nil {
-		c.closeConn()
-		return "", err
-	}
-
-	buf := make([]byte, 4096)
-	n, err := conn.Read(buf)
-	if err != nil {
-		c.closeConn()
-		return "", err
-	}
-
-	res := string(buf[:n])
-	if strings.HasPrefix(res, "-") {
-		return "", fmt.Errorf("redis error: %s", strings.TrimSpace(res))
-	}
-	return res, nil
-}
-
-// ParseBulkString extracts the payload from a Redis bulk-string reply
-// (e.g. "$12\r\nhello world\r\n"). ok=false when the reply is not a bulk
-// string (nil reply, integer, error).
-func ParseBulkString(res string) (string, bool) {
-	if !strings.HasPrefix(res, "$") {
-		return "", false
-	}
-	rest := strings.TrimPrefix(res, "$")
-	idx := strings.Index(rest, "\r\n")
-	if idx < 0 {
-		return "", false
-	}
-	length, err := strconv.Atoi(rest[:idx])
-	if err != nil || length < 0 {
-		return "", false
-	}
-	body := rest[idx+2:]
-	if length == 0 {
-		return "", true
-	}
-	body = strings.TrimSuffix(body, "\r\n")
-	return body, true
+	return c.rdb.Close()
 }

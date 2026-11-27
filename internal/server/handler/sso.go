@@ -2,7 +2,9 @@ package handler
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -21,6 +23,32 @@ type SSOHandler struct {
 	masterSecret string
 	providers    map[string]sso.OAuthProvider
 	defaultRole  string
+	adminToken   string
+	allowMock    *bool
+}
+
+// SetAdminToken configures a static admin access token that can be exchanged for a session cookie.
+func (h *SSOHandler) SetAdminToken(token string) {
+	h.adminToken = strings.TrimSpace(token)
+}
+
+// SetAllowMock explicitly enables or disables the development mock SSO login.
+func (h *SSOHandler) SetAllowMock(allow bool) {
+	h.allowMock = &allow
+}
+
+func (h *SSOHandler) isMockAllowed() bool {
+	if h.allowMock != nil {
+		return *h.allowMock
+	}
+	if os.Getenv("BG_ALLOW_MOCK_SSO") == "true" {
+		return true
+	}
+	if os.Getenv("BG_ALLOW_MOCK_SSO") == "false" {
+		return false
+	}
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("BG_ENV")))
+	return env == "" || env == "development" || env == "dev"
 }
 
 func NewSSOHandler(userRepo *postgres.UserRepository, masterSecret string) *SSOHandler {
@@ -72,19 +100,65 @@ func NewSSOHandler(userRepo *postgres.UserRepository, masterSecret string) *SSOH
 }
 
 func (h *SSOHandler) ListProviders(w http.ResponseWriter, r *http.Request) {
-	list := make([]map[string]string, 0)
+	list := make([]map[string]string, 0, len(h.providers))
 	for name := range h.providers {
 		list = append(list, map[string]string{"name": name, "id": name})
 	}
-	normalize.WriteJSON(w, http.StatusOK, map[string]any{"data": list})
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{
+		"data":                list,
+		"mock_enabled":        h.isMockAllowed(),
+		"token_login_enabled": h.adminToken != "",
+	})
+}
+
+// TokenLogin exchanges a configured admin access token (BG_ADMIN_TOKEN) for an authenticated admin session cookie.
+func (h *SSOHandler) TokenLogin(w http.ResponseWriter, r *http.Request) {
+	if h.adminToken == "" {
+		normalize.WriteError(w, r, http.StatusForbidden, "forbidden", "admin token login is not configured", "token_login_disabled")
+		return
+	}
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Token) == "" {
+		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request", "token is required", "invalid_request")
+		return
+	}
+	provided := strings.TrimSpace(req.Token)
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.adminToken)) != 1 {
+		normalize.WriteError(w, r, http.StatusUnauthorized, "unauthorized", "invalid admin access token", "invalid_token")
+		return
+	}
+	jwtToken, err := sso.GenerateJWT("admin-token-user", "admin@bettagate.local", "BettaGate Admin", "admin", h.masterSecret, 24*time.Hour)
+	if err != nil {
+		normalize.WriteError(w, r, http.StatusInternalServerError, "internal_error", "failed to issue session token", "session_error")
+		return
+	}
+	sso.SetSessionCookie(w, jwtToken)
+	normalize.WriteJSON(w, http.StatusOK, map[string]any{
+		"authenticated": true,
+		"user": map[string]string{
+			"id":    "admin-token-user",
+			"email": "admin@bettagate.local",
+			"name":  "BettaGate Admin",
+			"role":  "admin",
+		},
+	})
 }
 
 func (h *SSOHandler) Login(w http.ResponseWriter, r *http.Request) {
 	providerName := chi.URLParam(r, "provider")
 	p, ok := h.providers[providerName]
 	if !ok {
-		// Mock SSO provider for development/testing if no real OAuth credentials are set
-		if providerName == "mock" || len(h.providers) == 0 {
+		if providerName == "mock" {
+			if !h.isMockAllowed() {
+				normalize.WriteError(w, r, http.StatusForbidden, "forbidden", "mock SSO login is disabled outside development", "mock_sso_disabled")
+				return
+			}
+			h.mockSSOLogin(w, r)
+			return
+		}
+		if len(h.providers) == 0 && h.isMockAllowed() {
 			h.mockSSOLogin(w, r)
 			return
 		}

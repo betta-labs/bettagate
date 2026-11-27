@@ -1,16 +1,15 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Save, Trash2, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { api, Budget, UsageSummary } from '../../lib/api';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Save, Trash2, AlertTriangle } from 'lucide-react';
+import { api, Budget, getActiveOrgID, getErrorMessage, UsageSummary } from '../../lib/api';
 import { useI18n } from '../../lib/i18n';
 import { useToast } from '../../components/ui';
 import { PageHeader } from '../../components/ui/PageHeader';
 
-const DEFAULT_ORG_ID = '00000000-0000-0000-0000-000000000001';
-
 export default function BudgetsPage() {
   const { t } = useI18n();
+  const [orgID, setOrgID] = useState('');
   const [budget, setBudget] = useState<Budget | null>(null);
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [limit, setLimit] = useState('100');
@@ -19,11 +18,13 @@ export default function BudgetsPage() {
   const [saving, setSaving] = useState(false);
   const toast = useToast();
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    const activeOrg = getActiveOrgID();
+    setOrgID(activeOrg);
     setLoading(true);
     try {
       const [budgetRes, sumRes] = await Promise.all([
-        api.getBudget(DEFAULT_ORG_ID).catch(() => null),
+        api.getBudget(activeOrg).catch(() => null),
         api.getUsageSummary().catch(() => null),
       ]);
       const b = budgetRes && 'monthly_limit_usd' in budgetRes ? (budgetRes as Budget) : null;
@@ -33,16 +34,16 @@ export default function BudgetsPage() {
         setLimit(String(b.monthly_limit_usd));
         setSoftRatio(String(b.soft_ratio));
       }
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,11 +61,11 @@ export default function BudgetsPage() {
       return;
     }
     try {
-      const saved = await api.setBudget({ monthly_limit_usd: monthly, soft_ratio: ratio });
+      const saved = await api.setBudget({ organization_id: orgID || getActiveOrgID(), monthly_limit_usd: monthly, soft_ratio: ratio });
       setBudget(saved);
       toast.success(`Budget saved: $${saved.monthly_limit_usd.toLocaleString()} / month (soft ${Math.round(saved.soft_ratio * 100)}%)`);
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -72,11 +73,11 @@ export default function BudgetsPage() {
 
   const handleDelete = async () => {
     try {
-      await api.deleteBudget(DEFAULT_ORG_ID);
+      await api.deleteBudget(orgID || getActiveOrgID());
       setBudget(null);
       toast.success('Budget removed');
-    } catch (err: any) {
-      toast.error(err.message || 'Delete failed');
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, 'Delete failed'));
     }
   };
 
@@ -162,7 +163,7 @@ export default function BudgetsPage() {
       )}
 
       <p style={{ color: 'var(--muted-foreground)', fontSize: '0.75rem', marginTop: '1.5rem' }}>
-        {loading ? t('common.loading') : `${t('budgets.org')}: ${DEFAULT_ORG_ID}`}
+        {loading ? t('common.loading') : `${t('budgets.org')}: ${orgID}`}
       </p>
     </div>
   );

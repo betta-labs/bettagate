@@ -76,6 +76,16 @@ func (c *Client) ID() string                  { return c.id }
 func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeDeepSeek }
 
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:      true,
+		Stream:    true,
+		Tools:     true,
+		JSONMode:  true,
+		Reasoning: true,
+	}
+}
+
 type deepseekChoiceDelta struct {
 	Role             string `json:"role"`
 	Content          string `json:"content"`
@@ -283,4 +293,8 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 
 func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
 	return nil, fmt.Errorf("deepseek: embeddings API not supported by DeepSeek")
+}
+
+func (c *Client) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	return nil, fmt.Errorf("deepseek: rerank not supported")
 }

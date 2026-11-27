@@ -32,6 +32,11 @@ func (h *WebhookHandler) Create(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name and url are required", "missing_fields")
 		return
 	}
+	orgID, ok := resolveWritableOrg(w, r, ep.OrganizationID)
+	if !ok {
+		return
+	}
+	ep.OrganizationID = orgID
 
 	if len(ep.Events) == 0 {
 		ep.Events = []string{"*"}
@@ -74,6 +79,9 @@ func (h *WebhookHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if id == "" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "missing endpoint id", "missing_id")
+		return
+	}
+	if _, ok := resolveWritableOrg(w, r, ""); !ok {
 		return
 	}
 

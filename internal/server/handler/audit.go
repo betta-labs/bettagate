@@ -167,12 +167,38 @@ func (h *AuditHandler) Export(w http.ResponseWriter, r *http.Request) {
 	if h.repo == nil {
 		return
 	}
+
+	actorID := gwMiddleware.AdminUserIDFromContext(r.Context())
+	actorRole := gwMiddleware.AdminRoleFromContext(r.Context())
+	if actorID == "" {
+		actorID = "system"
+	}
+	if actorRole == "" {
+		actorRole = "admin"
+	}
+
 	limit := 1000
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 && parsed <= 5000 {
 			limit = parsed
 		}
 	}
+
+	// Record audit of the auditor (traceability of export actions)
+	_ = h.repo.Insert(r.Context(), &domainAudit.AdminEvent{
+		ActorUserID:  actorID,
+		ActorRole:    actorRole,
+		Action:       "audit.export",
+		ResourceType: "admin_events",
+		ResourceID:   "export-csv",
+		Detail: map[string]any{
+			"format": "csv",
+			"limit":  limit,
+			"ip":     r.RemoteAddr,
+		},
+		CreatedAt: time.Now(),
+	})
+
 	events, err := h.repo.List(r.Context(), limit)
 	if err != nil {
 		return

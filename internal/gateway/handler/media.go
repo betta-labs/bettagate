@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 
-	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/gateway/pipeline"
 	"github.com/betta-labs/bettagate/internal/provider"
@@ -18,22 +17,7 @@ type MediaHandler struct {
 }
 
 func mediaPipelineContext(r *http.Request) *pipeline.PipelineContext {
-	reqID := r.Header.Get("X-Request-ID")
-	orgID := gwMiddleware.OrgIDFromContext(r.Context())
-	if orgID == "" {
-		orgID = "*"
-	}
-	var appID, keyID *string
-	if v := gwMiddleware.AppIDFromContext(r.Context()); v != "" {
-		appID = &v
-	}
-	if v := gwMiddleware.APIKeyIDFromContext(r.Context()); v != "" {
-		keyID = &v
-	}
-	return &pipeline.PipelineContext{
-		OrgID: orgID, AppID: appID, APIKeyID: keyID, RequestID: reqID,
-		Metadata: extractRouteMetadata(r),
-	}
+	return buildPipelineContext(r, r.Header.Get("X-Request-ID"), "")
 }
 
 type imageGenerationRequest struct {

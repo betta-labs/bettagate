@@ -13,6 +13,11 @@ type Config struct {
 	Redis    RedisConfig    `json:"redis"`
 	Log      LogConfig      `json:"log"`
 	Security SecurityConfig `json:"security"`
+	Web      WebConfig      `json:"web"`
+}
+
+type WebConfig struct {
+	URL string `json:"url"` // e.g. "http://localhost:3000"
 }
 
 type AppConfig struct {
@@ -56,6 +61,9 @@ func DefaultConfig() *Config {
 		App: AppConfig{
 			Env:     "development",
 			Version: "0.1.0",
+		},
+		Web: WebConfig{
+			URL: "http://localhost:3000",
 		},
 		Server: ServerConfig{
 			GatewayAddr:     ":8080",
@@ -128,6 +136,10 @@ func Load() (*Config, error) {
 
 	if v := getEnv("BG_SECURITY_MASTER_SECRET", "BETTAGATE_MASTER_SECRET", "MASTER_SECRET"); v != "" {
 		cfg.Security.MasterSecret = v
+	}
+
+	if v := getEnv("BG_WEB_URL", "BETTAGATE_WEB_URL", "WEB_URL"); v != "" {
+		cfg.Web.URL = v
 	}
 
 	if err := cfg.Validate(); err != nil {

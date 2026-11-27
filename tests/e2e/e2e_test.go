@@ -70,7 +70,7 @@ func buildGateway(t *testing.T, upstream *httptest.Server, priceLookup pipeline.
 
 	handler := gwMiddleware.AuthMiddleware(apikeyLookup)(
 		gwMiddleware.RateLimitMiddleware(gwMiddleware.NewMemoryRateLimiter(600))(
-			gwMiddleware.QuotaMiddleware(func(context.Context, string, string, string) (*gwMiddleware.QuotaSnapshot, error) {
+			gwMiddleware.QuotaMiddleware(func(context.Context, string, string, string, string) (*gwMiddleware.QuotaSnapshot, error) {
 				return nil, nil
 			})(mux),
 		),

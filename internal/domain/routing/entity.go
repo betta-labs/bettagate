@@ -5,11 +5,12 @@ import "time"
 type Strategy string
 
 const (
-	StrategyExplicit   Strategy = "explicit"
-	StrategyFailover   Strategy = "failover"
-	StrategyWeighted   Strategy = "weighted"
-	StrategyRoundRobin Strategy = "round_robin"
-	StrategyCanary     Strategy = "canary"
+	StrategyExplicit     Strategy = "explicit"
+	StrategyFailover     Strategy = "failover"
+	StrategyWeighted     Strategy = "weighted"
+	StrategyRoundRobin   Strategy = "round_robin"
+	StrategyCanary       Strategy = "canary"
+	StrategyLeastLatency Strategy = "least_latency"
 )
 
 type Rule struct {
@@ -37,6 +38,9 @@ type Target struct {
 	// ConditionRules are structured matchers with explicit operators
 	// (eq / ne / in / exists), evaluated in addition to Conditions.
 	ConditionRules []ConditionRule `json:"condition_rules,omitempty"`
+	Status         string          `json:"status,omitempty"`          // active, disabled, draining
+	MaxConcurrency int             `json:"max_concurrency,omitempty"` // 0 = unlimited
+	Metadata       map[string]any  `json:"metadata,omitempty"`
 }
 
 type ConditionRule struct {

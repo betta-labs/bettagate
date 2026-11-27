@@ -342,6 +342,66 @@ func (r *UsageRepository) GetProjectBreakdown(ctx context.Context, orgID string,
 	return summaries, nil
 }
 
+// GetUserBreakdown aggregates token usage and cost per employee / user.
+func (r *UsageRepository) GetUserBreakdown(ctx context.Context, orgID string, from, to time.Time) ([]*domainUsage.UserUsageSummary, error) {
+	query := `
+		SELECT COALESCE(u.user_id::text, NULLIF(u.metadata->>'user', ''), 'system_anonymous'),
+		       COALESCE(usr.email, NULLIF(u.metadata->>'user', ''), 'service_account'),
+		       COUNT(*),
+		       COALESCE(SUM(u.input_tokens), 0),
+		       COALESCE(SUM(u.output_tokens), 0),
+		       COALESCE(SUM(u.total_tokens), 0),
+		       COALESCE(SUM(u.estimated_cost), 0.0)
+		FROM usage_events u
+		LEFT JOIN users usr ON usr.id = u.user_id
+		WHERE u.organization_id = $1::uuid AND u.created_at >= $2 AND u.created_at <= $3
+		GROUP BY COALESCE(u.user_id::text, NULLIF(u.metadata->>'user', ''), 'system_anonymous'),
+		         COALESCE(usr.email, NULLIF(u.metadata->>'user', ''), 'service_account')
+		ORDER BY 7 DESC
+	`
+	rows, err := r.pool.Query(ctx, query, orgID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("usage: user breakdown failed: %w", err)
+	}
+	defer rows.Close()
+
+	var summaries []*domainUsage.UserUsageSummary
+	for rows.Next() {
+		var s domainUsage.UserUsageSummary
+		if err := rows.Scan(&s.UserID, &s.UserEmail, &s.TotalRequests, &s.TotalPromptTokens, &s.TotalCompletionTokens, &s.TotalTokens, &s.TotalCost); err != nil {
+			return nil, fmt.Errorf("usage: scan user breakdown: %w", err)
+		}
+		summaries = append(summaries, &s)
+	}
+	return summaries, nil
+}
+
+// GetInterceptionSummary aggregates blocked requests categorized by security / governance reason.
+func (r *UsageRepository) GetInterceptionSummary(ctx context.Context, orgID string, from, to time.Time) (*domainUsage.InterceptionSummary, error) {
+	query := `
+		SELECT
+			COUNT(*) FILTER (WHERE status = 'blocked' OR error_code IS NOT NULL) AS total_blocked,
+			COUNT(*) FILTER (WHERE error_code = 'pii_violation' OR error_code = 'pii_blocked') AS pii_blocked,
+			COUNT(*) FILTER (WHERE error_code = 'guardrail_blocked' OR error_code = 'prompt_injection') AS guardrail_blocked,
+			COUNT(*) FILTER (WHERE error_code = 'budget_exceeded') AS quota_blocked,
+			COUNT(*) FILTER (WHERE error_code = 'rate_limit_exceeded' OR error_code = 'concurrency_exceeded') AS rate_limit_blocked
+		FROM usage_events
+		WHERE organization_id = $1::uuid AND created_at >= $2 AND created_at <= $3
+	`
+	var sum domainUsage.InterceptionSummary
+	err := r.pool.QueryRow(ctx, query, orgID, from, to).Scan(
+		&sum.TotalBlocked,
+		&sum.PIIBlocked,
+		&sum.GuardrailBlocked,
+		&sum.QuotaBlocked,
+		&sum.RateLimitBlocked,
+	)
+	if err != nil {
+		return &domainUsage.InterceptionSummary{}, nil
+	}
+	return &sum, nil
+}
+
 // DeleteOlderThan removes usage events older than the given number of days
 // (GDPR / retention policy).
 func (r *UsageRepository) DeleteOlderThan(ctx context.Context, days int) (int64, error) {
@@ -353,21 +413,32 @@ func (r *UsageRepository) DeleteOlderThan(ctx context.Context, days int) (int64,
 	return tag.RowsAffected(), nil
 }
 
-func (r *UsageRepository) ListEvents(ctx context.Context, limit int) ([]*domainUsage.UsageEvent, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 50
+func (r *UsageRepository) ListEvents(ctx context.Context, orgID string, from, to time.Time, limit int) ([]*domainUsage.UsageEvent, error) {
+	if limit <= 0 {
+		limit = 1000
 	}
 
-	query := `
+	whereClause := "created_at >= $1 AND created_at <= $2"
+	args := []any{from, to}
+
+	if orgID != "" && orgID != "*" {
+		whereClause += " AND organization_id = $3::uuid"
+		args = append(args, orgID)
+	}
+
+	query := fmt.Sprintf(`
 		SELECT id, request_id, organization_id, api_key_id, application_id, user_id, provider_id, model_id,
 		       input_tokens, output_tokens, total_tokens, usage_available, estimated_cost, currency, latency_ms,
 		       status, error_code, metadata, created_at
 		FROM usage_events
+		WHERE %s
 		ORDER BY created_at DESC
-		LIMIT $1
-	`
+		LIMIT $%d
+	`, whereClause, len(args)+1)
 
-	rows, err := r.pool.Query(ctx, query, limit)
+	args = append(args, limit)
+
+	rows, err := r.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("usage: list events failed: %w", err)
 	}

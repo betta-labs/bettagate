@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	ContextKeyOrgID    contextKey = "org_id"
-	ContextKeyAppID    contextKey = "app_id"
-	ContextKeyAPIKeyID contextKey = "api_key_id"
+	ContextKeyOrgID     contextKey = "org_id"
+	ContextKeyProjectID contextKey = "project_id"
+	ContextKeyAppID     contextKey = "app_id"
+	ContextKeyAPIKeyID  contextKey = "api_key_id"
+	ContextKeyAPIKey    contextKey = "api_key"
 )
 
 // APIKeyLookupFunc retrieves an APIKey entity by its SHA-256 hash.
@@ -28,11 +30,11 @@ type APIKeyLookupFunc func(ctx context.Context, hash string) (*domainAPIKey.APIK
 //  2. Hash the raw key with SHA-256.
 //  3. Look up the key in the repository by hash.
 //  4. Verify status == "active" and key is not expired.
-//  5. Inject OrgID, AppID, APIKeyID into request context.
+//  5. Inject OrgID, ProjectID, AppID, APIKeyID into request context.
 func AuthMiddleware(lookup APIKeyLookupFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/" || r.URL.Path == "/healthz" {
+			if r.URL.Path == "/" || r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -75,8 +77,12 @@ func AuthMiddleware(lookup APIKeyLookupFunc) func(http.Handler) http.Handler {
 			ctx := r.Context()
 			ctx = context.WithValue(ctx, ContextKeyOrgID, apiKey.OrgID)
 			ctx = context.WithValue(ctx, ContextKeyAPIKeyID, apiKey.ID)
+			ctx = context.WithValue(ctx, ContextKeyAPIKey, apiKey)
 			if apiKey.AppID != nil {
 				ctx = context.WithValue(ctx, ContextKeyAppID, *apiKey.AppID)
+			}
+			if apiKey.ProjectID != nil {
+				ctx = context.WithValue(ctx, ContextKeyProjectID, *apiKey.ProjectID)
 			}
 
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -90,6 +96,12 @@ func OrgIDFromContext(ctx context.Context) string {
 	return v
 }
 
+// ProjectIDFromContext extracts the project ID from the request context (may be empty).
+func ProjectIDFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(ContextKeyProjectID).(string)
+	return v
+}
+
 // APIKeyIDFromContext extracts the API key ID from the request context.
 func APIKeyIDFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(ContextKeyAPIKeyID).(string)
@@ -100,6 +112,17 @@ func APIKeyIDFromContext(ctx context.Context) string {
 func AppIDFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(ContextKeyAppID).(string)
 	return v
+}
+
+// APIKeyFromContext extracts the API key entity from the request context.
+func APIKeyFromContext(ctx context.Context) *domainAPIKey.APIKey {
+	v, _ := ctx.Value(ContextKeyAPIKey).(*domainAPIKey.APIKey)
+	return v
+}
+
+// WithAPIKey injects the API key entity into the context (useful for testing and pipeline simulation).
+func WithAPIKey(ctx context.Context, apiKey *domainAPIKey.APIKey) context.Context {
+	return context.WithValue(ctx, ContextKeyAPIKey, apiKey)
 }
 
 func extractBearerToken(r *http.Request) string {

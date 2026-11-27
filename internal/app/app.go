@@ -22,6 +22,7 @@ import (
 	domainAudit "github.com/betta-labs/bettagate/internal/domain/audit"
 	domainPrompt "github.com/betta-labs/bettagate/internal/domain/prompt"
 	domainUsage "github.com/betta-labs/bettagate/internal/domain/usage"
+	gwGuardrail "github.com/betta-labs/bettagate/internal/gateway/guardrail"
 	gwHandler "github.com/betta-labs/bettagate/internal/gateway/handler"
 	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/pipeline"
@@ -30,6 +31,7 @@ import (
 	"github.com/betta-labs/bettagate/internal/provider"
 	"github.com/betta-labs/bettagate/internal/provider/openai"
 	_ "github.com/betta-labs/bettagate/internal/provider/register" // wire all provider constructors
+	"github.com/betta-labs/bettagate/internal/redisclient"
 	repoPostgres "github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/betta-labs/bettagate/internal/routing"
 	serverHandler "github.com/betta-labs/bettagate/internal/server/handler"
@@ -45,8 +47,10 @@ type App struct {
 	dataServer   *http.Server
 	adminServer  *http.Server
 	dbPool       *pgxpool.Pool
+	redisClient  *redisclient.Client
 	usageChan    chan *domainUsage.UsageEvent
 	healthProber *routing.HealthProber
+	workerWG     sync.WaitGroup
 }
 
 func New(cfg *config.Config) (*App, error) {
@@ -114,6 +118,15 @@ func New(cfg *config.Config) (*App, error) {
 		}
 	}
 
+	// --- Dynamic Model Catalog Override (optional external JSON file) ---
+	if catalogPath := os.Getenv("BG_MODEL_CATALOG_PATH"); catalogPath != "" {
+		if err := provider.LoadCatalogFromFile(catalogPath); err != nil {
+			log.Warn("could not load external model catalog; using shipped defaults", logger.String("path", catalogPath), logger.Err(err))
+		} else {
+			log.Info("external model catalog loaded", logger.String("path", catalogPath))
+		}
+	}
+
 	// --- Provider Factory & Lazy-Load Registry ---
 	providerFactory := provider.NewDefaultFactory(nil)
 	providerRegistry := map[string]provider.Provider{}
@@ -132,6 +145,11 @@ func New(cfg *config.Config) (*App, error) {
 		providerMu.Lock()
 		delete(providerRegistry, providerID)
 		providerMu.Unlock()
+	}
+	if dbPool != nil {
+		if err := provider.StartProviderWatcher(context.Background(), dbPool, invalidateProviderCache); err != nil {
+			log.Warn("failed to start provider cache watcher", logger.Err(err))
+		}
 	}
 
 	providerLookup := func(providerID string) (provider.Provider, error) {
@@ -338,6 +356,11 @@ func New(cfg *config.Config) (*App, error) {
 		} else {
 			log.Warn("could not load guardrail rules from DB at startup", logger.Err(loadErr))
 		}
+		if dbPool != nil {
+			if err := gwGuardrail.StartGuardrailWatcher(context.Background(), dbPool, guardrailRepo, dataPipeline.GuardEngine()); err != nil {
+				log.Warn("failed to start guardrail watcher", logger.Err(err))
+			}
+		}
 	}
 
 	// Data retention / GDPR cleanup (BG_RETENTION_DAYS, 0 = disabled).
@@ -352,67 +375,6 @@ func New(cfg *config.Config) (*App, error) {
 		})
 	}
 
-	// --- Start Async Usage Event & Request Audit Consumer Worker ---
-	go func() {
-		auditPayload := os.Getenv("BG_AUDIT_PAYLOAD") == "true"
-		for ev := range usageChan {
-			if ev == nil {
-				continue
-			}
-			if usageRepo != nil {
-				if err := usageRepo.Insert(context.Background(), ev); err != nil {
-					log.Warn("async record usage event failed", logger.Err(err))
-				}
-			}
-			if auditPayload && requestAuditRepo != nil {
-				promptText, _ := ev.Metadata["anonymized_prompt"].(string)
-				respText, _ := ev.Metadata["anonymized_response"].(string)
-				if promptText != "" || respText != "" || ev.Status != "success" {
-					appID := ""
-					if ev.AppID != nil {
-						appID = *ev.AppID
-					}
-					keyID := ""
-					if ev.APIKeyID != nil {
-						keyID = *ev.APIKeyID
-					}
-					modelID := ""
-					if ev.ModelID != nil {
-						modelID = *ev.ModelID
-					}
-					provID := ""
-					if ev.ProviderID != nil {
-						provID = *ev.ProviderID
-					}
-					latency := int64(0)
-					if ev.LatencyMs != nil {
-						latency = *ev.LatencyMs
-					}
-					statusCode := 200
-					if ev.Status != "success" {
-						statusCode = 500
-					}
-
-					_ = requestAuditRepo.Insert(context.Background(), &domainAudit.RequestAuditLog{
-						RequestID:          ev.RequestID,
-						OrgID:              ev.OrgID,
-						AppID:              appID,
-						APIKeyID:           keyID,
-						Model:              modelID,
-						UpstreamModel:      modelID,
-						ProviderID:         provID,
-						StatusCode:         statusCode,
-						PromptTokens:       ev.InputTokens,
-						CompletionTokens:   ev.OutputTokens,
-						LatencyMS:          latency,
-						AnonymizedPrompt:   promptText,
-						AnonymizedResponse: respText,
-					})
-				}
-			}
-		}
-	}()
-
 	// --- Auth Middleware ---
 	var authMiddleware func(http.Handler) http.Handler
 	if apikeyRepo != nil {
@@ -422,7 +384,8 @@ func New(cfg *config.Config) (*App, error) {
 		authMiddleware = func(next http.Handler) http.Handler { return next }
 	}
 
-	// --- Rate Limit & Quota Middleware ---
+	// --- Rate Limit, Distributed KeyLimits & Quota Spend Tracker ---
+	var redisClient *redisclient.Client
 	var rateLimiter gwMiddleware.RateLimiter = gwMiddleware.NewMemoryRateLimiter(600)
 	redisAddr := os.Getenv("BG_REDIS_ADDR")
 	if redisAddr == "" {
@@ -432,16 +395,21 @@ func New(cfg *config.Config) (*App, error) {
 		redisAddr = cfg.Redis.URL
 	}
 	if redisAddr != "" {
-		log.Info("using Redis distributed rate limiting", logger.String("redis_addr", redisAddr))
-		redisStore := routing.NewRedisDistributedStore(redisAddr, 600)
-		rateLimiter = redisStore
-		// Share circuit state across gateway replicas (graceful in-memory
-		// fallback when Redis is unavailable).
-		circuitBreakers.SetStateStore(redisStore)
-		// Share provider health across replicas.
-		healthProber.SetHealthStore(redisStore)
-		dataPipeline.SetHealthStore(redisStore)
+		redisClient = redisclient.NewClientWithConfig(redisAddr, cfg.Redis.Password, cfg.Redis.DB, cfg.Redis.PoolSize)
+		if redisClient != nil {
+			log.Info("using pooled Redis for distributed rate limiting, key limits, circuit state, spend counters & cache", logger.String("redis_addr", redisAddr))
+			redisStore := routing.NewRedisDistributedStoreWithClient(redisClient, 600)
+			rateLimiter = redisStore
+			// Share circuit state across gateway replicas (graceful in-memory
+			// fallback when Redis is unavailable).
+			circuitBreakers.SetStateStore(redisStore)
+			// Share provider health across replicas.
+			healthProber.SetHealthStore(redisStore)
+			dataPipeline.SetHealthStore(redisStore)
+		}
 	}
+	keyLimits := gwMiddleware.NewKeyLimitsWithRedis(redisClient)
+	spendTracker := gwMiddleware.NewSpendTracker(redisClient, 30*time.Second)
 
 	// --- Response cache (exact-match always; semantic optional) ---
 	if os.Getenv("BG_CACHE_ENABLED") == "true" {
@@ -484,8 +452,8 @@ func New(cfg *config.Config) (*App, error) {
 
 			var cacheStore cache.Store = cache.NewMemoryStore(cache.DefaultMaxEntries)
 			cacheStoreKind := "memory"
-			if redisAddr != "" {
-				cacheStore = cache.NewRedisStore(redisAddr)
+			if redisClient != nil {
+				cacheStore = cache.NewRedisStoreWithClient(redisClient, cache.DefaultMaxEntries)
 				cacheStoreKind = "redis"
 			}
 
@@ -500,7 +468,7 @@ func New(cfg *config.Config) (*App, error) {
 		}
 	}
 
-	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(ctx context.Context, keyID, appID, orgID string) (*gwMiddleware.QuotaSnapshot, error) {
+	quotaMiddleware := gwMiddleware.QuotaMiddleware(func(ctx context.Context, keyID, appID, projectID, orgID string) (*gwMiddleware.QuotaSnapshot, error) {
 		now := time.Now()
 		startOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		endOfMonth := startOfMonth.AddDate(0, 1, 0).Add(-time.Nanosecond)
@@ -511,8 +479,14 @@ func New(cfg *config.Config) (*App, error) {
 			if budget, ok := loadKeyBudget(keyID); ok && budget > 0 {
 				level := &gwMiddleware.QuotaLevel{Budget: budget, Set: true}
 				if usageRepo != nil {
-					if s, err := usageRepo.GetKeySummary(ctx, keyID, startOfMonth, endOfMonth); err == nil && s != nil {
-						level.Spend = s.TotalCost
+					if spend, err := spendTracker.GetSpend(ctx, "key", keyID, func(c context.Context) (float64, error) {
+						s, e := usageRepo.GetKeySummary(c, keyID, startOfMonth, endOfMonth)
+						if e != nil || s == nil {
+							return 0, e
+						}
+						return s.TotalCost, nil
+					}); err == nil {
+						level.Spend = spend
 					}
 				}
 				snap.Key = level
@@ -523,8 +497,14 @@ func New(cfg *config.Config) (*App, error) {
 			if budget, ok := loadAppBudget(appID); ok && budget > 0 {
 				level := &gwMiddleware.QuotaLevel{Budget: budget, Set: true}
 				if usageRepo != nil {
-					if s, err := usageRepo.GetAppSummary(ctx, appID, startOfMonth, endOfMonth); err == nil && s != nil {
-						level.Spend = s.TotalCost
+					if spend, err := spendTracker.GetSpend(ctx, "app", appID, func(c context.Context) (float64, error) {
+						s, e := usageRepo.GetAppSummary(c, appID, startOfMonth, endOfMonth)
+						if e != nil || s == nil {
+							return 0, e
+						}
+						return s.TotalCost, nil
+					}); err == nil {
+						level.Spend = spend
 					}
 				}
 				snap.App = level
@@ -534,15 +514,21 @@ func New(cfg *config.Config) (*App, error) {
 		if monthlyBudget, softRatio, ok := loadBudget(orgID); ok {
 			level := &gwMiddleware.QuotaLevel{Budget: *monthlyBudget, Set: true}
 			if usageRepo != nil {
-				if s, err := usageRepo.GetSummary(ctx, orgID, startOfMonth, endOfMonth); err == nil && s != nil {
-					level.Spend = s.TotalCost
+				if spend, err := spendTracker.GetSpend(ctx, "org", orgID, func(c context.Context) (float64, error) {
+					s, e := usageRepo.GetSummary(c, orgID, startOfMonth, endOfMonth)
+					if e != nil || s == nil {
+						return 0, e
+					}
+					return s.TotalCost, nil
+				}); err == nil {
+					level.Spend = spend
 				}
 			}
 			snap.Org = level
 			snap.SoftRatio = *softRatio
 		}
 
-		if snap.Key == nil && snap.App == nil && snap.Org == nil {
+		if snap.Key == nil && snap.App == nil && snap.Project == nil && snap.Org == nil {
 			return nil, nil
 		}
 		return snap, nil
@@ -554,7 +540,41 @@ func New(cfg *config.Config) (*App, error) {
 	dataRouter.Use(gwMiddleware.RequestIDMiddleware)
 	dataRouter.Use(gwMiddleware.TimeoutMiddleware(120 * time.Second))
 	dataRouter.Use(authMiddleware)
+	dataRouter.Use(gwMiddleware.WithBlockObserver(func(r *http.Request, reason string) {
+		metrics.RecordBlocked(reason, "gateway")
+		orgID := gwMiddleware.OrgIDFromContext(r.Context())
+		if orgID == "" {
+			return
+		}
+		var appID, keyID *string
+		if v := gwMiddleware.AppIDFromContext(r.Context()); v != "" {
+			appID = &v
+		}
+		if v := gwMiddleware.APIKeyIDFromContext(r.Context()); v != "" {
+			keyID = &v
+		}
+		reqID := r.Header.Get("X-Request-ID")
+		if reqID == "" {
+			reqID = chiMiddleware.GetReqID(r.Context())
+		}
+		code := reason
+		select {
+		case usageChan <- &domainUsage.UsageEvent{
+			RequestID:      reqID,
+			OrgID:          orgID,
+			APIKeyID:       keyID,
+			AppID:          appID,
+			UsageAvailable: false,
+			ErrorCode:      &code,
+			Status:         "blocked",
+			Currency:       "USD",
+			CreatedAt:      time.Now(),
+		}:
+		default:
+		}
+	}))
 	dataRouter.Use(gwMiddleware.RateLimitMiddleware(rateLimiter))
+	dataRouter.Use(gwMiddleware.KeyLimitsMiddleware(keyLimits))
 	dataRouter.Use(quotaMiddleware)
 
 	chatHandler := &gwHandler.PipelineChatHandler{
@@ -593,6 +613,7 @@ func New(cfg *config.Config) (*App, error) {
 	})
 	dataRouter.Post("/v1/chat/completions", chatHandler.ChatCompletions)
 	dataRouter.Post("/v1/embeddings", chatHandler.Embeddings)
+	dataRouter.Post("/v1/rerank", chatHandler.Rerank)
 	dataRouter.Post("/v1/images/generations", mediaHandler.ImageGeneration)
 	dataRouter.Post("/v1/audio/speech", mediaHandler.Speech)
 	dataRouter.Post("/v1/audio/transcriptions", mediaHandler.Transcription)
@@ -621,15 +642,26 @@ func New(cfg *config.Config) (*App, error) {
 	adminRouter.Use(chiMiddleware.RequestID)
 	adminRouter.Use(chiMiddleware.Recoverer)
 
-	// Simple CORS for local admin dashboard
+	// Secure CORS for admin dashboard
 	adminRouter.Use(func(next http.Handler) http.Handler {
+		allowedOrigin := cfg.Web.URL
+		if allowedOrigin == "" {
+			allowedOrigin = "http://localhost:3000"
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := r.Header.Get("Origin")
 			if origin != "" {
-				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Set("Access-Control-Allow-Credentials", "true")
-			} else {
-				w.Header().Set("Access-Control-Allow-Origin", "*")
+				// In production, strictly match the configured Web URL.
+				// In development, we allow localhost origins for easier debugging.
+				isAllowed := origin == allowedOrigin
+				if cfg.App.Env == "development" {
+					isAllowed = isAllowed || origin == "http://localhost:3000" || origin == "http://127.0.0.1:3000"
+				}
+
+				if isAllowed {
+					w.Header().Set("Access-Control-Allow-Origin", origin)
+					w.Header().Set("Access-Control-Allow-Credentials", "true")
+				}
 			}
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Request-ID, Cookie")
@@ -700,11 +732,15 @@ func New(cfg *config.Config) (*App, error) {
 		},
 	})
 
+	ssoH.SetAdminToken(adminToken)
+	ssoH.SetAllowMock(cfg.App.Env == "development" || os.Getenv("BG_ALLOW_MOCK_SSO") == "true")
+
 	adminRouter.Route("/api/v1", func(r chi.Router) {
 		// Public auth routes — no auth required.
 		r.Get("/auth/providers", ssoH.ListProviders)
 		r.Get("/auth/login/{provider}", ssoH.Login)
 		r.Get("/auth/callback/{provider}", ssoH.Callback)
+		r.Post("/auth/token-login", ssoH.TokenLogin)
 		r.Get("/auth/me", ssoH.Me)
 		r.Post("/auth/logout", ssoH.Logout)
 
@@ -712,7 +748,9 @@ func New(cfg *config.Config) (*App, error) {
 			providerH := serverHandler.NewProviderHandler(providerRepo, invalidateProviderCache)
 			providerH.SetAutoRouting(routingRepo, modelRepo, resolver)
 			providerH.SetValidator(validateProviderConfig)
+			providerH.SetProviderLookup(providerLookup)
 			apikeyH := serverHandler.NewAPIKeyHandler(apikeyRepo)
+			apikeyH.SetProjectRepository(projectRepo)
 			apikeyH.SetDefaultApplicationResolver(func(ctx context.Context, orgID string) (*string, error) {
 				return ensureDefaultApplication(ctx, applicationRepo, orgID)
 			})
@@ -779,6 +817,9 @@ func New(cfg *config.Config) (*App, error) {
 				r.Post("/providers", providerH.Create)
 				r.Get("/providers", providerH.List)
 				r.Get("/providers/templates", providerH.ListTemplates)
+				r.Get("/providers/{id}/models/discover", providerH.DiscoverModels)
+				r.Post("/providers/{id}/models/discover", providerH.DiscoverModels)
+				r.Post("/providers/{id}/models/sync", providerH.SyncModels)
 				r.Put("/providers/{id}", providerH.Update)
 				r.Delete("/providers/{id}", providerH.Delete)
 
@@ -809,10 +850,15 @@ func New(cfg *config.Config) (*App, error) {
 
 				r.Get("/usage/summary", usageH.GetSummary)
 				r.Get("/usage/requests", usageH.GetEvents)
+				r.Get("/usage/events/export", usageH.ExportEventsCSV)
 				r.Get("/usage/apps", usageH.GetAppBreakdown)
 				r.Get("/usage/apps/export", usageH.ExportAppsCSV)
 				r.Get("/usage/timeseries", usageH.GetTimeseries)
 				r.Get("/usage/projects", usageH.GetProjectBreakdown)
+				r.Get("/usage/projects/export", usageH.ExportProjectBreakdown)
+				r.Get("/usage/users", usageH.GetUserBreakdown)
+				r.Get("/usage/users/export", usageH.ExportUserBreakdown)
+				r.Get("/usage/interceptions", usageH.GetInterceptionSummary)
 
 				r.Get("/budgets", budgetH.Get)
 				r.Put("/budgets", budgetH.Upsert)
@@ -836,6 +882,9 @@ func New(cfg *config.Config) (*App, error) {
 				r.Get("/projects/{id}", projectH.GetByID)
 				r.Put("/projects/{id}", projectH.Update)
 				r.Delete("/projects/{id}", projectH.Delete)
+				r.Get("/projects/{id}/members", projectH.ListMembers)
+				r.Post("/projects/{id}/members", projectH.AddMember)
+				r.Delete("/projects/{id}/members/{userID}", projectH.RemoveMember)
 
 				r.Get("/model-prices", modelpriceH.List)
 				r.Put("/model-prices/{model_id}", modelpriceH.Upsert)
@@ -855,12 +904,13 @@ func New(cfg *config.Config) (*App, error) {
 		adminAddr = ":8081"
 	}
 
-	return &App{
+	app := &App{
 		cfg:          cfg,
 		log:          log,
 		metrics:      metrics,
 		usageChan:    usageChan,
 		dbPool:       dbPool,
+		redisClient:  redisClient,
 		healthProber: healthProber,
 		dataServer: &http.Server{
 			Addr:         dataAddr,
@@ -876,7 +926,81 @@ func New(cfg *config.Config) (*App, error) {
 			WriteTimeout: 30 * time.Second,
 			IdleTimeout:  120 * time.Second,
 		},
-	}, nil
+	}
+
+	// --- Start Async Usage Event & Request Audit Consumer Worker ---
+	app.workerWG.Add(1)
+	go func() {
+		defer app.workerWG.Done()
+		auditPayload := os.Getenv("BG_AUDIT_PAYLOAD") == "true"
+		for ev := range usageChan {
+			if ev == nil {
+				continue
+			}
+			if usageRepo != nil {
+				if err := usageRepo.Insert(context.Background(), ev); err != nil {
+					log.Warn("async record usage event failed", logger.Err(err))
+				}
+			}
+			if ev.EstimatedCost != nil && *ev.EstimatedCost > 0 {
+				spendTracker.AddSpend(context.Background(), "org", ev.OrgID, *ev.EstimatedCost)
+				if ev.AppID != nil {
+					spendTracker.AddSpend(context.Background(), "app", *ev.AppID, *ev.EstimatedCost)
+				}
+				if ev.APIKeyID != nil {
+					spendTracker.AddSpend(context.Background(), "key", *ev.APIKeyID, *ev.EstimatedCost)
+				}
+			}
+			if auditPayload && requestAuditRepo != nil {
+				promptText, _ := ev.Metadata["anonymized_prompt"].(string)
+				respText, _ := ev.Metadata["anonymized_response"].(string)
+				if promptText != "" || respText != "" || ev.Status != "success" {
+					appID := ""
+					if ev.AppID != nil {
+						appID = *ev.AppID
+					}
+					keyID := ""
+					if ev.APIKeyID != nil {
+						keyID = *ev.APIKeyID
+					}
+					modelID := ""
+					if ev.ModelID != nil {
+						modelID = *ev.ModelID
+					}
+					provID := ""
+					if ev.ProviderID != nil {
+						provID = *ev.ProviderID
+					}
+					latency := int64(0)
+					if ev.LatencyMs != nil {
+						latency = *ev.LatencyMs
+					}
+					statusCode := 200
+					if ev.Status != "success" {
+						statusCode = 500
+					}
+
+					_ = requestAuditRepo.Insert(context.Background(), &domainAudit.RequestAuditLog{
+						RequestID:          ev.RequestID,
+						OrgID:              ev.OrgID,
+						AppID:              appID,
+						APIKeyID:           keyID,
+						Model:              modelID,
+						UpstreamModel:      modelID,
+						ProviderID:         provID,
+						StatusCode:         statusCode,
+						PromptTokens:       ev.InputTokens,
+						CompletionTokens:   ev.OutputTokens,
+						LatencyMS:          latency,
+						AnonymizedPrompt:   promptText,
+						AnonymizedResponse: respText,
+					})
+				}
+			}
+		}
+	}()
+
+	return app, nil
 }
 
 // Run starts both servers and blocks until a termination signal.
@@ -923,9 +1047,16 @@ func (a *App) Run() error {
 		defer cancel()
 		_ = a.dataServer.Shutdown(ctx)
 		_ = a.adminServer.Shutdown(ctx)
+
+		// Close the usage channel and wait for the worker to finish processing.
 		close(a.usageChan)
+		a.workerWG.Wait()
+
 		if a.dbPool != nil {
 			a.dbPool.Close()
+		}
+		if a.redisClient != nil {
+			_ = a.redisClient.Close()
 		}
 		return nil
 	}

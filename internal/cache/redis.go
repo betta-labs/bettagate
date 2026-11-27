@@ -4,49 +4,85 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/betta-labs/bettagate/internal/redisclient"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 )
 
-// RedisStore persists semantic cache buckets in Redis as JSON blobs keyed by
-// model, enabling cache sharing across gateway replicas. Lookups scan the
-// bucket client-side (acceptable for v0.1 scale).
+// RedisStore persists semantic cache entries across gateway replicas using
+// individual TTL-backed entry keys and a bounded per-model ZSET index.
+// This avoids single-key JSON blob read-modify-write races and supports
+// arbitrary payload sizes via go-redis/v9.
 type RedisStore struct {
-	client *redisclient.Client
+	client     *redisclient.Client
+	maxEntries int
 }
 
 func NewRedisStore(addr string) *RedisStore {
-	return &RedisStore{client: redisclient.NewClient(addr)}
+	return NewRedisStoreWithClient(redisclient.NewClient(addr), DefaultMaxEntries)
 }
 
-func (r *RedisStore) key(model string) string {
-	return "bettagate:semcache:" + model
+func NewRedisStoreWithClient(client *redisclient.Client, maxEntries int) *RedisStore {
+	if maxEntries <= 0 {
+		maxEntries = DefaultMaxEntries
+	}
+	return &RedisStore{
+		client:     client,
+		maxEntries: maxEntries,
+	}
 }
 
-func (r *RedisStore) Get(_ context.Context, model string, vec []float32, threshold float64) ([]byte, bool, error) {
-	if r.client == nil {
+func (r *RedisStore) indexKey(model string) string {
+	return "bettagate:semcache:idx:" + model
+}
+
+func (r *RedisStore) entryKey(model, id string) string {
+	return "bettagate:semcache:entry:" + model + ":" + id
+}
+
+func (r *RedisStore) Get(ctx context.Context, model string, vec []float32, threshold float64) ([]byte, bool, error) {
+	rdb := r.client.Raw()
+	if rdb == nil {
 		return nil, false, nil
 	}
-	res, err := r.client.Do("GET", r.key(model))
-	if err != nil {
+
+	opCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+
+	ids, err := rdb.ZRevRange(opCtx, r.indexKey(model), 0, int64(r.maxEntries-1)).Result()
+	if err != nil || len(ids) == 0 {
 		return nil, false, nil // graceful miss
 	}
-	raw, ok := redisclient.ParseBulkString(res)
-	if !ok || raw == "" {
-		return nil, false, nil
+
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = r.entryKey(model, id)
 	}
-	var bucket []*Entry
-	if err := json.Unmarshal([]byte(raw), &bucket); err != nil {
+
+	vals, err := rdb.MGet(opCtx, keys...).Result()
+	if err != nil {
 		return nil, false, nil
 	}
 
 	now := time.Now()
 	best := float64(0)
 	var bestPayload []byte
-	for _, e := range bucket {
-		if e == nil || !e.ExpiresAt.After(now) {
+	var expiredIDs []any
+
+	for i, raw := range vals {
+		if raw == nil {
+			expiredIDs = append(expiredIDs, ids[i])
+			continue
+		}
+		str, ok := raw.(string)
+		if !ok || str == "" {
+			continue
+		}
+		var e Entry
+		if err := json.Unmarshal([]byte(str), &e); err != nil || !e.ExpiresAt.After(now) {
+			expiredIDs = append(expiredIDs, ids[i])
 			continue
 		}
 		if sim := CosineSimilarity(vec, e.Vector); sim > best {
@@ -54,46 +90,52 @@ func (r *RedisStore) Get(_ context.Context, model string, vec []float32, thresho
 			bestPayload = e.Payload
 		}
 	}
-	if best >= threshold {
+
+	// Best-effort cleanup of expired index members so index stays clean.
+	if len(expiredIDs) > 0 {
+		_ = rdb.ZRem(opCtx, r.indexKey(model), expiredIDs...).Err()
+	}
+
+	if best >= threshold && len(bestPayload) > 0 {
 		return bestPayload, true, nil
 	}
 	return nil, false, nil
 }
 
 func (r *RedisStore) Put(ctx context.Context, model string, vec []float32, payload []byte, ttl time.Duration) error {
-	if r.client == nil {
+	rdb := r.client.Raw()
+	if rdb == nil {
 		return fmt.Errorf("cache: redis store not configured")
 	}
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
-	key := r.key(model)
 
-	var bucket []*Entry
-	if res, err := r.client.Do("GET", key); err == nil {
-		if raw, ok := redisclient.ParseBulkString(res); ok && raw != "" {
-			_ = json.Unmarshal([]byte(raw), &bucket)
-		}
-	}
 	now := time.Now()
-	live := bucket[:0]
-	for _, e := range bucket {
-		if e != nil && e.ExpiresAt.After(now) {
-			live = append(live, e)
-		}
-	}
-	live = append(live, &Entry{
+	entry := Entry{
 		Vector:    vec,
 		Payload:   payload,
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
-	})
-
-	raw, err := json.Marshal(live)
+	}
+	raw, err := json.Marshal(entry)
 	if err != nil {
 		return err
 	}
-	_, err = r.client.Do("SET", key, string(raw), "EX", strconv.Itoa(int(ttl.Seconds())))
+
+	entryID := uuid.NewString()
+	idxKey := r.indexKey(model)
+	entKey := r.entryKey(model, entryID)
+
+	opCtx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+
+	pipe := rdb.Pipeline()
+	pipe.Set(opCtx, entKey, raw, ttl)
+	pipe.ZAdd(opCtx, idxKey, redis.Z{Score: float64(now.UnixNano()), Member: entryID})
+	pipe.ZRemRangeByRank(opCtx, idxKey, 0, -int64(r.maxEntries)-1)
+	pipe.Expire(opCtx, idxKey, ttl+time.Minute)
+	_, err = pipe.Exec(opCtx)
 	return err
 }
 

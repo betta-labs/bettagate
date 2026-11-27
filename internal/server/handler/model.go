@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	domainModel "github.com/betta-labs/bettagate/internal/domain/model"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/go-chi/chi/v5"
@@ -41,6 +42,16 @@ func (h *ModelHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ProviderID == "" || req.ProviderModelID == "" || req.DisplayName == "" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "provider_id, provider_model_id and display_name are required", "missing_parameters")
+		return
+	}
+	orgID, ok := resolveWritableOrg(w, r, req.OrgID)
+	if !ok {
+		return
+	}
+	req.OrgID = orgID
+
+	if h.repo == nil {
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "model repository unavailable", "unavailable")
 		return
 	}
 
@@ -89,6 +100,21 @@ func (h *ModelHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 	if id == "" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "id is required", "missing_id")
+		return
+	}
+	if h.repo == nil {
+		if _, ok := resolveWritableOrg(w, r, ""); !ok {
+			return
+		}
+		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "model repository unavailable", "unavailable")
+		return
+	}
+	if m, err := h.repo.GetByID(r.Context(), id); err == nil && m != nil {
+		if !gwMiddleware.OrgCanWrite(r.Context(), m.OrgID) {
+			normalize.WriteError(w, r, http.StatusForbidden, "auth_error", "org admin role required for this operation", "forbidden")
+			return
+		}
+	} else if _, ok := resolveWritableOrg(w, r, ""); !ok {
 		return
 	}
 

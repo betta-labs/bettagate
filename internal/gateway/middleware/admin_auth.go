@@ -137,9 +137,10 @@ func AdminRoleFromContext(ctx context.Context) string {
 }
 
 // RequireAdminMutation enforces role-based access on the control plane:
-// authenticated users with the "viewer" role may read (GET/HEAD/OPTIONS),
-// while mutating operations (POST/PUT/PATCH/DELETE) require the "admin" role.
-// This runs after AdminAuthMiddleware so the role is always populated.
+// authenticated users with the "viewer" role (or empty role) may only read
+// (GET/HEAD/OPTIONS), while mutating operations (POST/PUT/PATCH/DELETE)
+// require an active non-viewer role ("admin", "team_leader", "member", "user").
+// Resource-level handlers further enforce org-admin or project-leader/member scope.
 func RequireAdminMutation(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -147,12 +148,14 @@ func RequireAdminMutation(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if AdminRoleFromContext(r.Context()) != "admin" {
+		role := AdminRoleFromContext(r.Context())
+		switch role {
+		case "admin", "team_leader", "member", "user":
+			next.ServeHTTP(w, r)
+		default:
 			normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
-				"admin role required for this operation", "forbidden")
-			return
+				"mutation not permitted for viewer or unauthenticated role", "forbidden")
 		}
-		next.ServeHTTP(w, r)
 	})
 }
 
@@ -201,13 +204,14 @@ func AdminOrgRole(ctx context.Context, orgID string) string {
 	return roles[orgID]
 }
 
-// OrgCanWrite reports whether the authenticated admin may mutate resources in
-// orgID: platform admins always, otherwise org-scoped "admin" role only.
+// OrgCanWrite reports whether the authenticated caller may mutate org-wide
+// resources in orgID: platform admins always, otherwise org-scoped "admin" or "org_admin" role.
 func OrgCanWrite(ctx context.Context, orgID string) bool {
 	if _, all := AdminOrgAccess(ctx); all {
 		return true
 	}
-	return AdminOrgRole(ctx, orgID) == "admin"
+	role := AdminOrgRole(ctx, orgID)
+	return role == "admin" || role == "org_admin"
 }
 
 // bearerToken extracts a trimmed Bearer token from the Authorization header.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/gateway/pipeline"
@@ -40,6 +41,21 @@ func (h *RawHandler) proxy(w http.ResponseWriter, r *http.Request, kind, upstrea
 	if err := json.Unmarshal(body, &meta); err != nil || meta.Model == "" {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "model is required", "missing_model")
 		return
+	}
+
+	pCtx := mediaPipelineContext(r)
+	forceTranslate := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-BettaGate-Protocol-Mode")), "translate")
+	switch kind {
+	case "anthropic_messages":
+		if forceTranslate || !h.Pipeline.SupportsRawTarget(r.Context(), pCtx, meta.Model, kind) {
+			h.executeAnthropicTranslated(w, r, body)
+			return
+		}
+	case "openai_responses":
+		if forceTranslate || !h.Pipeline.SupportsRawTarget(r.Context(), pCtx, meta.Model, kind) {
+			h.executeResponsesTranslated(w, r, body)
+			return
+		}
 	}
 
 	var call pipeline.RawCall

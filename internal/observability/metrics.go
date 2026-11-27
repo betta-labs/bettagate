@@ -40,11 +40,12 @@ type Metrics struct {
 	mu sync.RWMutex
 
 	// Counters
-	requestsTotal *CounterVector
-	tokensTotal   *CounterVector
-	costTotal     *CounterVector
-	cacheHits     *CounterVector
-	cacheMisses   *CounterVector
+	requestsTotal        *CounterVector
+	blockedRequestsTotal *CounterVector
+	tokensTotal          *CounterVector
+	costTotal            *CounterVector
+	cacheHits            *CounterVector
+	cacheMisses          *CounterVector
 
 	// Gauges
 	activeRequests *GaugeVector
@@ -172,15 +173,16 @@ func NewMetrics() *Metrics {
 	buckets := []float64{5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
 
 	return &Metrics{
-		requestsTotal:     newCounterVector(),
-		tokensTotal:       newCounterVector(),
-		costTotal:         newCounterVector(),
-		cacheHits:         newCounterVector(),
-		cacheMisses:       newCounterVector(),
-		activeRequests:    newGaugeVector(),
-		circuitState:      newGaugeVector(),
-		requestDurationMs: newHistogramVector(buckets),
-		ttftMs:            newHistogramVector(buckets),
+		requestsTotal:        newCounterVector(),
+		blockedRequestsTotal: newCounterVector(),
+		tokensTotal:          newCounterVector(),
+		costTotal:            newCounterVector(),
+		cacheHits:            newCounterVector(),
+		cacheMisses:          newCounterVector(),
+		activeRequests:       newGaugeVector(),
+		circuitState:         newGaugeVector(),
+		requestDurationMs:    newHistogramVector(buckets),
+		ttftMs:               newHistogramVector(buckets),
 	}
 }
 
@@ -198,6 +200,21 @@ func (m *Metrics) RecordRequest(provider, model, statusCode, errorType string) {
 		"model":       model,
 		"status_code": statusCode,
 		"error_type":  errorType,
+	}, 1)
+}
+
+// RecordBlocked increments the gateway blocked requests counter metric.
+// reason can be "pii", "guardrail_prompt_injection", "budget_exceeded", "rpm_exceeded", "tpm_exceeded", "concurrency_exceeded".
+func (m *Metrics) RecordBlocked(reason, model string) {
+	if reason == "" {
+		reason = "unknown"
+	}
+	if model == "" {
+		model = "default"
+	}
+	m.blockedRequestsTotal.Add(MetricLabels{
+		"reason": reason,
+		"model":  model,
 	}, 1)
 }
 
@@ -284,6 +301,14 @@ func (m *Metrics) RenderPrometheusText() string {
 		sb.WriteString(fmt.Sprintf("gateway_requests_total%s %d %d\n", labelsStr, counter.Load(), now))
 	}
 	m.requestsTotal.mu.RUnlock()
+
+	sb.WriteString("# HELP gateway_blocked_requests_total Total number of requests blocked by security, PII or quota governance.\n")
+	sb.WriteString("# TYPE gateway_blocked_requests_total counter\n")
+	m.blockedRequestsTotal.mu.RLock()
+	for labelsStr, counter := range m.blockedRequestsTotal.values {
+		sb.WriteString(fmt.Sprintf("gateway_blocked_requests_total%s %d %d\n", labelsStr, counter.Load(), now))
+	}
+	m.blockedRequestsTotal.mu.RUnlock()
 
 	sb.WriteString("# HELP gateway_tokens_total Total tokens processed by gateway.\n")
 	sb.WriteString("# TYPE gateway_tokens_total counter\n")

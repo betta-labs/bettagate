@@ -113,6 +113,17 @@ func (c *Client) ID() string                  { return c.id }
 func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeBedrock }
 
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:   true,
+		Stream: true,
+		// Bedrock Converse API supports tools and vision, but our current
+		// implementation only maps text content in buildConversePayload.
+		Tools:  false,
+		Vision: false,
+	}
+}
+
 type bedrockConverseRequest struct {
 	Messages []map[string]any `json:"messages"`
 	Config   map[string]any   `json:"inferenceConfig,omitempty"`
@@ -468,4 +479,8 @@ func isBedrockStreamError(eventType string) bool {
 
 func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
 	return nil, fmt.Errorf("bedrock: embeddings API not configured")
+}
+
+func (c *Client) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	return nil, fmt.Errorf("bedrock: rerank not supported")
 }

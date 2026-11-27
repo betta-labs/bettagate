@@ -116,3 +116,69 @@ func (r *ProjectRepository) Delete(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+func (r *ProjectRepository) AddMember(ctx context.Context, projectID, userID, role string) error {
+	query := `
+		INSERT INTO project_members (project_id, user_id, role, joined_at)
+		VALUES ($1::uuid, $2::uuid, $3, now())
+		ON CONFLICT (project_id, user_id) DO UPDATE SET role = $3
+	`
+	_, err := r.pool.Exec(ctx, query, projectID, userID, role)
+	if err != nil {
+		return fmt.Errorf("project: add member failed: %w", err)
+	}
+	return nil
+}
+
+func (r *ProjectRepository) RemoveMember(ctx context.Context, projectID, userID string) error {
+	query := `DELETE FROM project_members WHERE project_id = $1::uuid AND user_id = $2::uuid`
+	_, err := r.pool.Exec(ctx, query, projectID, userID)
+	if err != nil {
+		return fmt.Errorf("project: remove member failed: %w", err)
+	}
+	return nil
+}
+
+func (r *ProjectRepository) ListMembers(ctx context.Context, projectID string) ([]*domainProject.ProjectMember, error) {
+	query := `SELECT project_id, user_id, role, joined_at FROM project_members WHERE project_id = $1::uuid`
+	rows, err := r.pool.Query(ctx, query, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("project: list members failed: %w", err)
+	}
+	defer rows.Close()
+
+	var members []*domainProject.ProjectMember
+	for rows.Next() {
+		var m domainProject.ProjectMember
+		if err := rows.Scan(&m.ProjectID, &m.UserID, &m.Role, &m.JoinedAt); err != nil {
+			return nil, err
+		}
+		members = append(members, &m)
+	}
+	return members, nil
+}
+
+func (r *ProjectRepository) ListUserProjects(ctx context.Context, userID string) ([]*domainProject.Project, error) {
+	query := `
+		SELECT p.id, p.organization_id, p.name, p.type, p.description, p.status, p.metadata, p.created_at, p.updated_at
+		FROM projects p
+		JOIN project_members pm ON p.id = pm.project_id
+		WHERE pm.user_id = $1::uuid
+		ORDER BY p.created_at ASC
+	`
+	rows, err := r.pool.Query(ctx, query, userID)
+	if err != nil {
+		return nil, fmt.Errorf("project: list user projects failed: %w", err)
+	}
+	defer rows.Close()
+
+	var projects []*domainProject.Project
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		projects = append(projects, p)
+	}
+	return projects, nil
+}

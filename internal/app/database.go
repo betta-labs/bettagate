@@ -94,6 +94,12 @@ func openDatabase(ctx context.Context, cfg *config.Config, log *logger.Logger) (
 func runAutoMigrations(ctx context.Context, pool *pgxpool.Pool, log *logger.Logger) {
 	migrationFiles := []string{
 		"migrations/000001_init.up.sql",
+		"migrations/000002_add_apikey_governance.up.sql",
+		"migrations/000003_add_apikey_concurrency.up.sql",
+		"migrations/000004_add_project_members.up.sql",
+		"migrations/000005_architecture_alignment.up.sql",
+		"migrations/000006_guardrail_notify.up.sql",
+		"migrations/000007_provider_notify.up.sql",
 	}
 
 	for _, file := range migrationFiles {

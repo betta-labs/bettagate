@@ -131,6 +131,11 @@ func (h *RoutingHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		if existing, err := h.repo.GetByID(r.Context(), ruleID); err == nil && existing != nil {
 			orgID = existing.OrgID
 			matchModel = existing.MatchModel
+			if !gwMiddleware.OrgCanWrite(r.Context(), orgID) {
+				normalize.WriteError(w, r, http.StatusForbidden, "auth_error",
+					"you do not have write access to this organization", "forbidden")
+				return
+			}
 		}
 	}
 

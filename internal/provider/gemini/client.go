@@ -44,6 +44,22 @@ func (c *Client) ID() string                  { return c.id }
 func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeGemini }
 
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:       true,
+		Stream:     true,
+		Tools:      true,
+		Vision:     true,
+		JSONMode:   true,
+		Embeddings: true,
+		Rerank:     false,
+	}
+}
+
+func (c *Client) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	return nil, fmt.Errorf("gemini: rerank not supported")
+}
+
 // --- Gemini request/response types ---
 
 type geminiInlineData struct {
@@ -511,4 +527,53 @@ func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest)
 			TotalTokens:  totalTokens,
 		},
 	}, nil
+}
+
+// ListModels queries Google Gemini's GET /v1beta/models endpoint for live models.
+func (c *Client) ListModels(ctx context.Context) ([]provider.DiscoveredModel, error) {
+	url := fmt.Sprintf("%s/v1beta/models?key=%s", c.baseURL, c.apiKey)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: create list-models request failed: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: list-models failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("gemini: read list-models response failed: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		return nil, normalize.NewGatewayError(resp.StatusCode, "api_error", "gemini_list_models_failed", string(body), nil)
+	}
+
+	var parsed struct {
+		Models []struct {
+			Name             string   `json:"name"`
+			DisplayName      string   `json:"displayName"`
+			InputTokenLimit  int      `json:"inputTokenLimit"`
+			SupportedMethods []string `json:"supportedGenerationMethods"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("gemini: parse list-models response failed: %w", err)
+	}
+	out := make([]provider.DiscoveredModel, 0, len(parsed.Models))
+	for _, m := range parsed.Models {
+		id := strings.TrimPrefix(m.Name, "models/")
+		if id == "" {
+			continue
+		}
+		out = append(out, provider.DiscoveredModel{
+			ID:            id,
+			DisplayName:   m.DisplayName,
+			OwnedBy:       "google",
+			ContextWindow: m.InputTokenLimit,
+		})
+	}
+	return out, nil
 }

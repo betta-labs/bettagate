@@ -78,6 +78,21 @@ func (c *Client) ID() string                  { return c.id }
 func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeAzure }
 
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:          true,
+		Stream:        true,
+		Tools:         true,
+		Vision:        true,
+		JSONMode:      true,
+		Reasoning:     true,
+		Embeddings:    true,
+		Audio:         true,
+		Images:        true,
+		Transcription: true,
+	}
+}
+
 type azureResponse struct {
 	ID      string `json:"id"`
 	Model   string `json:"model"`
@@ -330,4 +345,8 @@ func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest)
 	}
 
 	return &embResp, nil
+}
+
+func (c *Client) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	return nil, fmt.Errorf("azure: rerank not supported")
 }

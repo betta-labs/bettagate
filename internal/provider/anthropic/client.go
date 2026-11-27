@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -44,6 +45,16 @@ func NewClient(id, name, baseURL, apiKey string, httpClient *http.Client) *Clien
 func (c *Client) ID() string                  { return c.id }
 func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeAnthropic }
+
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:     true,
+		Stream:   true,
+		Tools:    true,
+		Vision:   true,
+		JSONMode: false, // Anthropic doesn't have a formal "json_mode" flag like OpenAI, though it supports tool use for structured data
+	}
+}
 
 // --- Anthropic request/response types ---
 
@@ -529,16 +540,67 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 	return ch, nil
 }
 
-func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
-	return nil, normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "unsupported_model", "embeddings not supported by anthropic provider", nil)
-}
-
-func marshalJSON(v any) *bytes.Reader {
-	b, _ := json.Marshal(v)
-	return bytes.NewReader(b)
-}
-
 // ensure compile-time interface compliance
 var _ provider.Provider = (*Client)(nil)
 
 var _ = time.Second
+
+func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
+	return nil, normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "unsupported_model", "embeddings not supported by anthropic provider", nil)
+}
+
+func (c *Client) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	return nil, fmt.Errorf("anthropic: rerank not supported")
+}
+
+// ListModels queries Anthropic's GET /v1/models endpoint for live models.
+func (c *Client) ListModels(ctx context.Context) ([]provider.DiscoveredModel, error) {
+	url := c.baseURL + "/v1/models?limit=100"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("anthropic: create list-models request failed: %w", err)
+	}
+	httpReq.Header.Set("x-api-key", c.apiKey)
+	httpReq.Header.Set("anthropic-version", anthropicVersion)
+
+	resp, err := c.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("anthropic: list-models failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("anthropic: read list-models response failed: %w", err)
+	}
+	if resp.StatusCode >= 400 {
+		return nil, normalize.NewGatewayError(resp.StatusCode, "api_error", "anthropic_list_models_failed", string(body), nil)
+	}
+
+	var parsed struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return nil, fmt.Errorf("anthropic: parse list-models response failed: %w", err)
+	}
+	out := make([]provider.DiscoveredModel, 0, len(parsed.Data))
+	for _, m := range parsed.Data {
+		if m.ID == "" {
+			continue
+		}
+		out = append(out, provider.DiscoveredModel{
+			ID:          m.ID,
+			DisplayName: m.DisplayName,
+			OwnedBy:     "anthropic",
+		})
+	}
+	return out, nil
+}
+
+func marshalJSON(v any) io.Reader {
+	b, _ := json.Marshal(v)
+	return bytes.NewReader(b)
+}

@@ -20,25 +20,86 @@ var defaultJailbreakRegexes = []*regexp.Regexp{
 type Engine interface {
 	Evaluate(ctx context.Context, text string) (*domainGuard.EvaluationResult, error)
 	AddRule(rule *domainGuard.GuardrailRule)
+	RemoveRule(id string)
+	ReplaceRules(rules []*domainGuard.GuardrailRule)
+}
+
+type compiledRule struct {
+	rule     *domainGuard.GuardrailRule
+	patterns []*regexp.Regexp
 }
 
 type DefaultEngine struct {
 	mu    sync.RWMutex
-	rules []*domainGuard.GuardrailRule
+	rules []compiledRule
 }
 
 func NewEngine() *DefaultEngine {
 	return &DefaultEngine{
-		rules: make([]*domainGuard.GuardrailRule, 0),
+		rules: make([]compiledRule, 0),
 	}
 }
 
+func compileRule(rule *domainGuard.GuardrailRule) (compiledRule, bool) {
+	if rule == nil || rule.Status != "active" {
+		return compiledRule{}, false
+	}
+	compiled := make([]*regexp.Regexp, 0, len(rule.Patterns))
+	for _, pat := range rule.Patterns {
+		if pat == "" {
+			continue
+		}
+		re, err := regexp.Compile("(?i)" + pat)
+		if err == nil {
+			compiled = append(compiled, re)
+		}
+	}
+	return compiledRule{rule: rule, patterns: compiled}, true
+}
+
 func (e *DefaultEngine) AddRule(rule *domainGuard.GuardrailRule) {
+	cr, ok := compileRule(rule)
+	if !ok {
+		return
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if rule != nil && rule.Status == "active" {
-		e.rules = append(e.rules, rule)
+	if rule.ID != "" {
+		for i := range e.rules {
+			if e.rules[i].rule.ID == rule.ID {
+				e.rules[i] = cr
+				return
+			}
+		}
 	}
+	e.rules = append(e.rules, cr)
+}
+
+func (e *DefaultEngine) RemoveRule(id string) {
+	if id == "" {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	filtered := e.rules[:0]
+	for _, r := range e.rules {
+		if r.rule.ID != id {
+			filtered = append(filtered, r)
+		}
+	}
+	e.rules = filtered
+}
+
+func (e *DefaultEngine) ReplaceRules(rules []*domainGuard.GuardrailRule) {
+	next := make([]compiledRule, 0, len(rules))
+	for _, rule := range rules {
+		if cr, ok := compileRule(rule); ok {
+			next = append(next, cr)
+		}
+	}
+	e.mu.Lock()
+	e.rules = next
+	e.mu.Unlock()
 }
 
 func (e *DefaultEngine) Evaluate(ctx context.Context, text string) (*domainGuard.EvaluationResult, error) {
@@ -58,23 +119,19 @@ func (e *DefaultEngine) Evaluate(ctx context.Context, text string) (*domainGuard
 		}
 	}
 
-	// 2. Custom Dynamic Rules Evaluation
+	// 2. Custom Dynamic Pre-Compiled Rules Evaluation
 	e.mu.RLock()
-	rules := make([]*domainGuard.GuardrailRule, len(e.rules))
+	rules := make([]compiledRule, len(e.rules))
 	copy(rules, e.rules)
 	e.mu.RUnlock()
 
-	for _, rule := range rules {
+	for _, cr := range rules {
+		rule := cr.rule
 		if rule.Status != "active" {
 			continue
 		}
 
-		for _, pat := range rule.Patterns {
-			re, err := regexp.Compile("(?i)" + pat)
-			if err != nil {
-				continue
-			}
-
+		for _, re := range cr.patterns {
 			if re.MatchString(text) {
 				if rule.Action == domainGuard.ActionBlock {
 					return &domainGuard.EvaluationResult{

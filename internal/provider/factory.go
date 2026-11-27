@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // Config is the structured input used to construct a provider client. It
@@ -19,10 +21,11 @@ type Config struct {
 
 // Standard metadata keys recognized by provider adapters.
 const (
-	MetadataRegion     = "region"      // Bedrock / VertexAI region
-	MetadataProject    = "project"     // VertexAI GCP project override
-	MetadataAPIVersion = "api_version" // Azure OpenAI api-version
-	MetadataHeaders    = "headers"     // extra per-request headers (map[string]string)
+	MetadataRegion        = "region"         // Bedrock / VertexAI region
+	MetadataProject       = "project"        // VertexAI GCP project override
+	MetadataAPIVersion    = "api_version"    // Azure OpenAI api-version
+	MetadataHeaders       = "headers"        // extra per-request headers (map[string]string)
+	MetadataOutboundProxy = "outbound_proxy" // per-provider outbound HTTP/HTTPS/SOCKS5 proxy URL
 )
 
 // MetadataString returns the string value for key, or "" when absent.
@@ -86,10 +89,27 @@ func (p *typedProvider) Type() ProviderType {
 	return p.pType
 }
 
+func (p *typedProvider) Capabilities() Capabilities {
+	return p.Provider.Capabilities()
+}
+
+func (p *typedProvider) Rerank(ctx context.Context, req *RerankRequest) (*RerankResponse, error) {
+	return p.Provider.Rerank(ctx, req)
+}
+
 // CreateProvider instantiates the correct Provider implementation for the given ProviderType.
 // When an unregistered custom ProviderType is requested (e.g. "groq", "together", "siliconflow"),
 // it automatically falls back to ProviderTypeCompatible (OpenAI wire format).
 func (f *DefaultFactory) CreateProvider(pType ProviderType, cfg Config) (Provider, error) {
+	httpClient := f.httpClient
+	if proxyURL := cfg.MetadataString(MetadataOutboundProxy); proxyURL != "" {
+		proxied, err := ParseAndBuildHTTPClient(proxyURL, 300*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("provider %q outbound proxy: %w", cfg.Name, err)
+		}
+		httpClient = proxied
+	}
+
 	fn, ok := constructorRegistry[pType]
 	if !ok {
 		// Decoupled fallback: any unregistered OpenAI-compatible custom vendor type
@@ -98,11 +118,11 @@ func (f *DefaultFactory) CreateProvider(pType ProviderType, cfg Config) (Provide
 		if !ok {
 			return nil, fmt.Errorf("provider: unsupported provider type: %q (fallback compatible provider not registered)", pType)
 		}
-		p, err := fn(cfg, f.httpClient)
+		p, err := fn(cfg, httpClient)
 		if err != nil {
 			return nil, err
 		}
 		return &typedProvider{Provider: p, pType: pType}, nil
 	}
-	return fn(cfg, f.httpClient)
+	return fn(cfg, httpClient)
 }

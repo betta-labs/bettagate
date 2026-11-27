@@ -29,6 +29,36 @@ func (p *Provider) ID() string                  { return p.id }
 func (p *Provider) Name() string                { return p.name }
 func (p *Provider) Type() provider.ProviderType { return provider.ProviderTypeOpenAI }
 
+func (p *Provider) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:       true,
+		Stream:     true,
+		Embeddings: true,
+		Rerank:     true,
+	}
+}
+
+func (p *Provider) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	if req == nil {
+		return nil, fmt.Errorf("mock: nil rerank request")
+	}
+	results := make([]provider.RerankResult, len(req.Documents))
+	for i := range req.Documents {
+		results[i] = provider.RerankResult{
+			Index:          i,
+			RelevanceScore: 1.0 - float64(i)*0.1,
+		}
+	}
+	return &provider.RerankResponse{
+		Model: req.Model,
+		Data:  results,
+		Usage: provider.Usage{
+			PromptTokens: 10,
+			TotalTokens:  10,
+		},
+	}, nil
+}
+
 func (p *Provider) Chat(ctx context.Context, req *provider.ChatRequest) (*provider.ChatResponse, error) {
 	if req == nil {
 		return nil, fmt.Errorf("mock: nil request")

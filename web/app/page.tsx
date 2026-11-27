@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { api, Provider, APIKey, Application, UsageSummary, UsageEvent, TimeseriesPoint, ModelEntity } from '../lib/api';
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, getErrorMessage, Provider, APIKey, Application, UsageSummary, UsageEvent, TimeseriesPoint, ModelEntity } from '../lib/api';
 import { Server, KeyRound, Zap, RefreshCw, PlayCircle, LayoutGrid, Check } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import { useToast } from '../components/ui';
@@ -29,7 +29,7 @@ export default function OverviewPage() {
   const [testLatency, setTestLatency] = useState(0);
   const [testOutput, setTestOutput] = useState('');
 
-  const loadData = async (isManual = false) => {
+  const loadData = useCallback(async (isManual = false) => {
     if (isManual) setLoading(true);
     try {
       const [sumRes, provRes, logsRes, tsRes, keysRes, modelsRes, appsRes] = await Promise.all([
@@ -48,12 +48,14 @@ export default function OverviewPage() {
       setApiKeys(keysRes);
       setModels(modelsRes);
       setApplications(appsRes);
-      if (!testApiKey) {
-        const withRaw = keysRes.find((k) => k.raw_key);
-        if (withRaw?.raw_key) setTestApiKey(withRaw.raw_key);
+      if (typeof window !== 'undefined') {
+        const cachedKey = window.sessionStorage.getItem('bettagate_runtime_api_key');
+        if (cachedKey) {
+          setTestApiKey((prev) => prev || cachedKey);
+        }
       }
-      if (modelsRes.length > 0 && !testModel) {
-        setTestModel(modelsRes[0].provider_model_id || '');
+      if (modelsRes.length > 0) {
+        setTestModel((prev) => prev || modelsRes[0].provider_model_id || '');
       }
       if (isManual && toast?.success) {
         toast.success('Data refreshed');
@@ -66,7 +68,7 @@ export default function OverviewPage() {
     } finally {
       if (isManual) setLoading(false);
     }
-  };
+  }, [toast]);
 
   const handleRunLiveTest = async () => {
     setTestRunning(true);
@@ -94,11 +96,11 @@ export default function OverviewPage() {
       const ct = res.headers.get('content-type') || '';
       const body = ct.includes('application/json') ? await res.json() : await res.text();
       setTestOutput(typeof body === 'string' ? body : JSON.stringify(body, null, 2));
-    } catch (err: any) {
+    } catch (err: unknown) {
       const elapsed = Date.now() - startTime;
       setTestLatency(elapsed);
       setTestStatus('NETWORK ERROR');
-      setTestOutput(err.message || String(err));
+      setTestOutput(getErrorMessage(err));
     } finally {
       setTestRunning(false);
       loadData();
@@ -109,13 +111,12 @@ export default function OverviewPage() {
     loadData(true);
     const timer = setInterval(() => loadData(false), 10000);
     return () => clearInterval(timer);
-  }, []);
+  }, [loadData]);
 
   const totalRequests = summary?.total_requests || 0;
   const totalTokens = summary?.total_tokens || 0;
   const totalCost = summary?.total_cost || 0;
   const activeProvidersCount = providers.filter((p) => p.status === 'active').length;
-  const usableKeys = apiKeys.filter((k) => k.raw_key);
 
   return (
     <div>
@@ -238,22 +239,18 @@ export default function OverviewPage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
             <div>
               <label className="form-label">{t('overview.playground.selectKey')}</label>
-              {usableKeys.length > 0 ? (
-                <select className="form-select" value={testApiKey} onChange={(e) => setTestApiKey(e.target.value)}>
-                  {usableKeys.map((k) => (
-                    <option key={k.id} value={k.raw_key}>
-                      {k.name} ({k.key_prefix}...)
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  className="form-input"
-                  placeholder="sk-betta-live-..."
-                  value={testApiKey}
-                  onChange={(e) => setTestApiKey(e.target.value)}
-                />
-              )}
+              <input
+                type="password"
+                className="form-input"
+                placeholder="sk-betta-live-..."
+                value={testApiKey}
+                onChange={(e) => {
+                  setTestApiKey(e.target.value);
+                  if (typeof window !== 'undefined') {
+                    window.sessionStorage.setItem('bettagate_runtime_api_key', e.target.value);
+                  }
+                }}
+              />
             </div>
 
             <div>

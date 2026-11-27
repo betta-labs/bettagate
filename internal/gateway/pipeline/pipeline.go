@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"github.com/betta-labs/bettagate/internal/cache"
+	"github.com/betta-labs/bettagate/internal/domain/apikey"
 	domainPrompt "github.com/betta-labs/bettagate/internal/domain/prompt"
 	"github.com/betta-labs/bettagate/internal/domain/usage"
 	"github.com/betta-labs/bettagate/internal/gateway/guardrail"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
+	"github.com/betta-labs/bettagate/internal/gateway/plugin"
 	"github.com/betta-labs/bettagate/internal/observability"
 	"github.com/betta-labs/bettagate/internal/provider"
 	"github.com/betta-labs/bettagate/internal/routing"
@@ -30,22 +33,24 @@ type ProviderLookupFunc func(providerID string) (provider.Provider, error)
 type PriceLookupFunc func(ctx context.Context, orgID, modelID string) (inputPrice, outputPrice float64, ok bool)
 
 type DataPipeline struct {
-	piiEngine        pii.Engine
-	guardEngine      guardrail.Engine
-	resolver         routing.Resolver
-	providerLookup   ProviderLookupFunc
-	priceLookup      PriceLookupFunc
-	metrics          *observability.Metrics
-	usageChan        chan *usage.UsageEvent
-	breakers         *routing.CircuitBreakerRegistry
-	cache            *cache.SemanticCache
-	exactCache       *cache.ExactCache
-	exactTTL         time.Duration
-	healthStore      routing.HealthStateStore
-	promptResolver   func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error)
-	wrrSelector      *routing.SmoothWeightedSelector
-	canarySelector   *routing.CanaryWeightedSelector
-	prioritySelector *routing.PrioritySelector
+	piiEngine            pii.Engine
+	guardEngine          guardrail.Engine
+	plugins              *plugin.Runner
+	resolver             routing.Resolver
+	providerLookup       ProviderLookupFunc
+	priceLookup          PriceLookupFunc
+	metrics              *observability.Metrics
+	usageChan            chan *usage.UsageEvent
+	breakers             *routing.CircuitBreakerRegistry
+	cache                *cache.SemanticCache
+	exactCache           *cache.ExactCache
+	exactTTL             time.Duration
+	healthStore          routing.HealthStateStore
+	promptResolver       func(ctx context.Context, promptID string) (*domainPrompt.Prompt, error)
+	wrrSelector          *routing.SmoothWeightedSelector
+	canarySelector       *routing.CanaryWeightedSelector
+	prioritySelector     *routing.PrioritySelector
+	leastLatencySelector *routing.LeastLatencySelector
 }
 
 func NewDataPipeline(
@@ -66,89 +71,101 @@ func NewDataPipeline(
 	if breakers == nil {
 		breakers = routing.NewCircuitBreakerRegistry(routing.DefaultFailureThreshold, routing.DefaultCooldownDuration)
 	}
+	guardEng := guardrail.NewEngine()
+	leastLatencySelector := &routing.LeastLatencySelector{}
+	if r, ok := resolver.(*routing.MemoryResolver); ok {
+		leastLatencySelector.SetLatencyRegistry(r.GetLatencyRegistry())
+	}
+
+	runner := plugin.NewRunner(
+		plugin.NewGuardrailPlugin(guardEng),
+		plugin.NewPIIPlugin(piiEngine),
+	)
+
 	return &DataPipeline{
-		piiEngine:        piiEngine,
-		guardEngine:      guardrail.NewEngine(),
-		resolver:         resolver,
-		providerLookup:   providerLookup,
-		metrics:          metrics,
-		usageChan:        usageChan,
-		breakers:         breakers,
-		priceLookup:      priceLookup,
-		wrrSelector:      routing.NewSmoothWeightedSelector(),
-		canarySelector:   routing.NewCanaryWeightedSelector(),
-		prioritySelector: &routing.PrioritySelector{},
+		piiEngine:            piiEngine,
+		guardEngine:          guardEng,
+		plugins:              runner,
+		resolver:             resolver,
+		providerLookup:       providerLookup,
+		metrics:              metrics,
+		usageChan:            usageChan,
+		breakers:             breakers,
+		priceLookup:          priceLookup,
+		wrrSelector:          routing.NewSmoothWeightedSelector(),
+		canarySelector:       routing.NewCanaryWeightedSelector(),
+		prioritySelector:     &routing.PrioritySelector{},
+		leastLatencySelector: leastLatencySelector,
 	}
 }
 
-// sanitizeMessages applies guardrail evaluation and PII anonymization while
-// preserving every message field (tool calls, tool_call_id, vision parts,
-// reasoning content). One PII session per message keeps placeholders
-// consistent across the message's Content view and its structured Parts.
-func (p *DataPipeline) sanitizeMessages(ctx context.Context, msgs []provider.ChatMessage) ([]provider.ChatMessage, []*pii.Session, error) {
-	out := make([]provider.ChatMessage, len(msgs))
-	sessions := make([]*pii.Session, len(msgs))
-
-	for i, msg := range msgs {
-		// Derive a plain-text view from structured parts when callers only
-		// populate Parts (mirrors the handler's parseMessageContent behavior),
-		// so guardrail/PII always have text to operate on.
-		if msg.Content == "" && len(msg.Parts) > 0 {
-			var sb strings.Builder
-			for _, p := range msg.Parts {
-				if p.Type == "text" && p.Text != "" {
-					if sb.Len() > 0 {
-						sb.WriteString("\n")
-					}
-					sb.WriteString(p.Text)
-				}
-			}
-			msg.Content = sb.String()
-		}
-
-		if p.guardEngine != nil {
-			evalRes, err := p.guardEngine.Evaluate(ctx, msg.Content)
-			if err == nil && evalRes != nil {
-				if evalRes.Action == "block" {
-					return nil, nil, normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "guardrail_blocked", evalRes.ViolationReason, nil)
-				}
-				if evalRes.Action == "sanitize" && evalRes.SanitizedText != "" {
-					msg.Content = evalRes.SanitizedText
-				}
-			}
-		}
-
-		session := pii.NewSession()
-		anonContent, err := p.piiEngine.AnonymizeInto(msg.Content, session)
-		if err != nil {
-			return nil, nil, fmt.Errorf("pipeline: pii anonymization failed: %w", err)
-		}
-
-		// Anonymize structured text parts with the same session so upstream
-		// responses echoing any part's placeholder can be restored.
-		if len(msg.Parts) > 0 {
-			for j := range msg.Parts {
-				if msg.Parts[j].Type == "text" && msg.Parts[j].Text != "" {
-					anonPart, partErr := p.piiEngine.AnonymizeInto(msg.Parts[j].Text, session)
-					if partErr != nil {
-						return nil, nil, fmt.Errorf("pipeline: pii anonymization of content part failed: %w", partErr)
-					}
-					msg.Parts[j].Text = anonPart
-				}
-			}
-		}
-
-		msg.Content = anonContent
-		out[i] = msg
-		sessions[i] = session
+// AddPlugin registers a custom lifecycle plugin to the pipeline runner.
+func (p *DataPipeline) AddPlugin(pl plugin.Plugin) {
+	if p.plugins != nil {
+		p.plugins.AddPlugin(pl)
 	}
+}
 
-	return out, sessions, nil
+// Plugins returns the active plugin runner.
+func (p *DataPipeline) Plugins() *plugin.Runner {
+	return p.plugins
+}
+
+// newPluginContext builds a per-request PluginContext from PipelineContext.
+func (p *DataPipeline) newPluginContext(pCtx *PipelineContext, model string) *plugin.PluginContext {
+	var appID, projID, keyID, userID string
+	if pCtx.AppID != nil {
+		appID = *pCtx.AppID
+	}
+	if pCtx.ProjectID != nil {
+		projID = *pCtx.ProjectID
+	}
+	if pCtx.APIKeyID != nil {
+		keyID = *pCtx.APIKeyID
+	}
+	if pCtx.UserID != nil {
+		userID = *pCtx.UserID
+	}
+	plCtx := plugin.NewPluginContext(pCtx.RequestID, pCtx.OrgID, appID, projID, keyID, model)
+	plCtx.UserID = userID
+	for k, v := range pCtx.Headers {
+		plCtx.Headers[k] = v
+	}
+	return plCtx
+}
+
+// cloneMessages makes a shallow copy of msgs (and any Parts slice) so plugin
+// mutations never alter the caller's original ChatRequest slice.
+func cloneMessages(msgs []provider.ChatMessage) []provider.ChatMessage {
+	out := make([]provider.ChatMessage, len(msgs))
+	for i, m := range msgs {
+		if len(m.Parts) > 0 {
+			parts := make([]provider.ContentPart, len(m.Parts))
+			copy(parts, m.Parts)
+			m.Parts = parts
+		}
+		out[i] = m
+	}
+	return out
+}
+
+// summarizeMessages extracts a compact anonymized text view for payload audit
+// when BG_AUDIT_PAYLOAD is active. It runs strictly on post-PII messages.
+func summarizeMessages(msgs []provider.ChatMessage) string {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && msgs[i].Content != "" {
+			return msgs[i].Content
+		}
+	}
+	if len(msgs) > 0 {
+		return msgs[len(msgs)-1].Content
+	}
+	return ""
 }
 
 // estimateCost computes a usage cost estimate for a model, returning nil when
 // no price lookup is configured or the model has no registered prices.
-func (p *DataPipeline) estimateCost(ctx context.Context, orgID, modelID string, promptTokens, completionTokens int) *float64 {
+func (p *DataPipeline) estimateCost(ctx context.Context, orgID, modelID string, promptTokens, completionTokens int, ratio float64) *float64 {
 	if p.priceLookup == nil || modelID == "" {
 		return nil
 	}
@@ -156,7 +173,7 @@ func (p *DataPipeline) estimateCost(ctx context.Context, orgID, modelID string, 
 	if !ok {
 		return nil
 	}
-	cost := usage.CalculateCost(promptTokens, completionTokens, inputPrice, outputPrice)
+	cost := usage.CalculateCostWithRatio(promptTokens, completionTokens, inputPrice, outputPrice, ratio)
 	return &cost
 }
 
@@ -178,6 +195,18 @@ func (p *DataPipeline) getOrderedTargets(route *routing.ResolvedRoute) []routing
 	}
 	if route.Strategy == "weighted" || route.Strategy == "round_robin" {
 		primary, err := p.wrrSelector.SelectTarget(route.Targets, p.breakers)
+		if err == nil && primary != nil {
+			ordered := []routing.RouteTarget{*primary}
+			for _, t := range route.Targets {
+				if t.ProviderID != primary.ProviderID || t.ModelID != primary.ModelID {
+					ordered = append(ordered, t)
+				}
+			}
+			return ordered
+		}
+	}
+	if route.Strategy == "least_latency" || route.Strategy == "least-latency" {
+		primary, err := p.leastLatencySelector.SelectTarget(route.Targets, p.breakers)
 		if err == nil && primary != nil {
 			ordered := []routing.RouteTarget{*primary}
 			for _, t := range route.Targets {
@@ -318,9 +347,14 @@ func (p *DataPipeline) injectPrompt(ctx context.Context, pCtx *PipelineContext, 
 
 type PipelineContext struct {
 	OrgID     string
+	ProjectID *string
 	AppID     *string
 	APIKeyID  *string
+	UserID    *string
+	APIKey    *apikey.APIKey
 	RequestID string
+	// Headers carries selected request headers (lowercased, e.g. x-betta-pii-action).
+	Headers map[string]string
 	// Metadata carries request attributes (e.g. tier/canary from
 	// X-BettaGate-* headers) used by conditional routing.
 	Metadata map[string]string
@@ -365,6 +399,91 @@ func (p *DataPipeline) lookupProvider(providerID string, model string) (provider
 	return prov, nil
 }
 
+func (p *DataPipeline) checkCapabilities(prov provider.Provider, req *provider.ChatRequest) error {
+	caps := prov.Capabilities()
+	if len(req.Tools) > 0 && !caps.Tools {
+		return normalize.NewGatewayError(http.StatusNotImplemented, "not_implemented", "capability_missing",
+			fmt.Sprintf("provider %q does not support tool use", prov.Name()), nil)
+	}
+	if req.ResponseFormat != nil && req.ResponseFormat.Type == "json_object" && !caps.JSONMode {
+		return normalize.NewGatewayError(http.StatusNotImplemented, "not_implemented", "capability_missing",
+			fmt.Sprintf("provider %q does not support JSON mode", prov.Name()), nil)
+	}
+	// Check for vision parts
+	hasVision := false
+	for _, m := range req.Messages {
+		for _, part := range m.Parts {
+			if part.Type == "image_url" {
+				hasVision = true
+				break
+			}
+		}
+		if hasVision {
+			break
+		}
+	}
+	if hasVision && !caps.Vision {
+		return normalize.NewGatewayError(http.StatusNotImplemented, "not_implemented", "capability_missing",
+			fmt.Sprintf("provider %q does not support vision/multimodal input", prov.Name()), nil)
+	}
+	return nil
+}
+
+func (p *DataPipeline) checkEmbeddingCapabilities(prov provider.Provider) error {
+	if !prov.Capabilities().Embeddings {
+		return normalize.NewGatewayError(http.StatusNotImplemented, "not_implemented", "capability_missing",
+			fmt.Sprintf("provider %q does not support embeddings", prov.Name()), nil)
+	}
+	return nil
+}
+
+func (p *DataPipeline) checkGovernance(pCtx *PipelineContext, model string) error {
+	if pCtx == nil || pCtx.APIKey == nil {
+		return nil
+	}
+	key := pCtx.APIKey
+
+	// 1. Model Whitelist/Blacklist
+	if len(key.AllowedModels) > 0 {
+		allowed := false
+		for _, m := range key.AllowedModels {
+			if m == "*" {
+				allowed = true
+				break
+			}
+			if strings.HasSuffix(m, "*") {
+				prefix := strings.TrimSuffix(m, "*")
+				if strings.HasPrefix(model, prefix) {
+					allowed = true
+					break
+				}
+			}
+			if m == model {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return normalize.NewGatewayError(http.StatusForbidden, "invalid_request_error", "model_not_allowed",
+				fmt.Sprintf("API key is not allowed to use model %q", model), nil)
+		}
+	}
+	if len(key.DeniedModels) > 0 {
+		for _, m := range key.DeniedModels {
+			if m == model {
+				return normalize.NewGatewayError(http.StatusForbidden, "invalid_request_error", "model_denied",
+					fmt.Sprintf("API key is explicitly denied from using model %q", model), nil)
+			}
+		}
+	}
+
+	// 2. Rate Limiting (Placeholder - would typically use a Redis-backed rate limiter)
+	// For v0.1, we've added the fields to the schema and entity.
+	// Implementation would involve p.rateLimiter.Allow(key.ID, key.RPMLimit, key.TPMLimit)
+
+	return nil
+}
+
 // ExecuteChat runs the 7-step non-streaming pipeline with exponential retries and same-model failover.
 func (p *DataPipeline) ExecuteChat(
 	ctx context.Context,
@@ -381,6 +500,11 @@ func (p *DataPipeline) ExecuteChat(
 		return nil, normalize.ErrMissingModel
 	}
 
+	if err := p.checkGovernance(pCtx, req.Model); err != nil {
+		p.recordBlocked(pCtx, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
+	}
+
 	msgs, pErr := p.injectPrompt(ctx, pCtx, req.Messages)
 	if pErr != nil {
 		gwErr := normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "prompt_render_failed", pErr.Error(), nil)
@@ -391,19 +515,21 @@ func (p *DataPipeline) ExecuteChat(
 	p.metrics.IncActiveRequests("gateway", req.Model)
 	defer p.metrics.DecActiveRequests("gateway", req.Model)
 
-	// Step 2: Guardrail & PII Validation (preserves tool calls / parts / reasoning)
+	// Step 2: Unified Plugin Pre-Request Pipeline (Guardrail + PII + Custom Plugins)
 	gctx, _ := observability.StartSpan(ctx, "gateway.guardrail")
-	anonymizedMsgs, piiSessions, gErr := p.sanitizeMessages(gctx, msgs)
-	if gErr != nil {
+	baseReq := *req
+	baseReq.Messages = cloneMessages(msgs)
+	plCtx := p.newPluginContext(pCtx, req.Model)
+	if gErr := p.plugins.ExecuteOnRequest(gctx, plCtx, &baseReq); gErr != nil {
 		observability.EndSpanWithError(gctx, gErr)
-		p.emitErrorUsageEvent(pCtx, nil, req.Model, gErr, time.Since(start).Milliseconds())
+		p.recordBlocked(pCtx, req.Model, gErr, time.Since(start).Milliseconds())
 		return nil, gErr
 	}
-	observability.SetSpanAttribute(gctx, "messages", len(msgs))
+	observability.SetSpanAttribute(gctx, "messages", len(baseReq.Messages))
 	observability.EndSpan(gctx)
 
-	baseReq := *req
-	baseReq.Messages = anonymizedMsgs
+	piiSessions := plCtx.PIISessions
+	anonymizedPrompt := summarizeMessages(baseReq.Messages)
 
 	// Step 3: Route Resolution
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
@@ -461,16 +587,24 @@ func (p *DataPipeline) ExecuteChat(
 			continue
 		}
 
+		if capErr := p.checkCapabilities(prov, req); capErr != nil {
+			lastErr = capErr
+			continue
+		}
+
 		execReq := baseReq
 		execReq.UpstreamModel = target.UpstreamModel
 
 		// Local retry loop on same target for transient errors
 		maxRetries := routing.DefaultMaxRetries
 		for attempt := 0; attempt <= maxRetries; attempt++ {
+			reqStart := time.Now()
 			resp, chatErr := prov.Chat(ctx, &execReq)
+			reqDuration := time.Since(reqStart)
 			latencyMs := time.Since(start).Milliseconds()
 
 			if chatErr == nil {
+				p.resolver.RecordLatency(target.ProviderID, reqDuration)
 				// Success! Record circuit success
 				p.breakers.Get(target.ProviderID).RecordSuccess()
 				observability.SetSpanAttribute(ctx, "provider", prov.Name())
@@ -490,33 +624,50 @@ func (p *DataPipeline) ExecuteChat(
 					}
 				}
 
-				// Step 5b: Metrics
+				// Step 5b: Metrics & Key TPM Accounting
 				p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
 				p.metrics.ObserveLatency(prov.Name(), req.Model, "200", float64(latencyMs))
 				p.metrics.AddTokens(prov.Name(), req.Model, "prompt", uint64(resp.Usage.PromptTokens))
 				p.metrics.AddTokens(prov.Name(), req.Model, "completion", uint64(resp.Usage.CompletionTokens))
+				gwMiddleware.RecordTokens(ctx, resp.Usage.TotalTokens)
 
-				// Step 6: PII Deanonymization
-				for i := range resp.Choices {
-					resp.Choices[i].Message.Content = p.deanonymizeText(resp.Choices[i].Message.Content, piiSessions)
+				// Capture anonymized upstream response before PII restoration for audit safety.
+				anonymizedResp := ""
+				if len(resp.Choices) > 0 {
+					anonymizedResp = resp.Choices[0].Message.Content
+				}
+
+				// Step 6: Unified Plugin Response Pipeline (includes PII Deanonymization)
+				if rErr := p.plugins.ExecuteOnResponse(ctx, plCtx, resp); rErr != nil {
+					p.recordBlocked(pCtx, req.Model, rErr, time.Since(start).Milliseconds())
+					return nil, rErr
 				}
 
 				// Step 7: Async Usage Event
+				var evtMeta map[string]any
+				if anonymizedPrompt != "" || anonymizedResp != "" {
+					evtMeta = map[string]any{
+						"anonymized_prompt":   anonymizedPrompt,
+						"anonymized_response": anonymizedResp,
+					}
+				}
 				p.emitUsageEvent(&usage.UsageEvent{
 					RequestID:      pCtx.RequestID,
 					OrgID:          pCtx.OrgID,
 					APIKeyID:       pCtx.APIKeyID,
 					AppID:          pCtx.AppID,
+					UserID:         pCtx.UserID,
 					ProviderID:     &target.ProviderID,
 					ModelID:        &target.ModelID,
 					InputTokens:    resp.Usage.PromptTokens,
 					OutputTokens:   resp.Usage.CompletionTokens,
 					TotalTokens:    resp.Usage.TotalTokens,
 					UsageAvailable: true,
-					EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, resp.Usage.PromptTokens, resp.Usage.CompletionTokens),
+					EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 1.0),
 					LatencyMs:      &latencyMs,
 					Status:         "success",
 					Currency:       "USD",
+					Metadata:       evtMeta,
 					CreatedAt:      time.Now(),
 				})
 
@@ -584,6 +735,11 @@ func (p *DataPipeline) ExecuteChatStream(
 		return nil, normalize.ErrMissingModel
 	}
 
+	if err := p.checkGovernance(pCtx, req.Model); err != nil {
+		p.recordBlocked(pCtx, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
+	}
+
 	msgs, pErr := p.injectPrompt(ctx, pCtx, req.Messages)
 	if pErr != nil {
 		gwErr := normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "prompt_render_failed", pErr.Error(), nil)
@@ -591,20 +747,20 @@ func (p *DataPipeline) ExecuteChatStream(
 		return nil, gwErr
 	}
 
-	// Step 2: Guardrail & PII Validation (streaming path — same protection as non-streaming)
+	// Step 2: Unified Plugin Pre-Request Pipeline (streaming path — same protection as non-streaming)
 	gctx, _ := observability.StartSpan(ctx, "gateway.guardrail")
-	anonymizedMsgs, piiSessions, gErr := p.sanitizeMessages(gctx, msgs)
-	if gErr != nil {
+	baseReq := *req
+	baseReq.Messages = cloneMessages(msgs)
+	baseReq.Stream = true
+	plCtx := p.newPluginContext(pCtx, req.Model)
+	if gErr := p.plugins.ExecuteOnRequest(gctx, plCtx, &baseReq); gErr != nil {
 		observability.EndSpanWithError(gctx, gErr)
-		p.emitErrorUsageEvent(pCtx, nil, req.Model, gErr, time.Since(start).Milliseconds())
+		p.recordBlocked(pCtx, req.Model, gErr, time.Since(start).Milliseconds())
 		return nil, gErr
 	}
-	observability.SetSpanAttribute(gctx, "messages", len(msgs))
+	observability.SetSpanAttribute(gctx, "messages", len(baseReq.Messages))
 	observability.EndSpan(gctx)
-
-	baseReq := *req
-	baseReq.Messages = anonymizedMsgs
-	baseReq.Stream = true
+	anonymizedPrompt := summarizeMessages(baseReq.Messages)
 
 	// Step 3: Route Resolution
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
@@ -635,12 +791,20 @@ func (p *DataPipeline) ExecuteChatStream(
 			continue
 		}
 
+		if capErr := p.checkCapabilities(prov, req); capErr != nil {
+			lastErr = capErr
+			continue
+		}
+
 		execReq := baseReq
 		execReq.UpstreamModel = target.UpstreamModel
 
 		p.metrics.IncActiveRequests("gateway", req.Model)
 
+		reqStart := time.Now()
 		ch, streamErr := prov.ChatStream(ctx, &execReq)
+		reqDuration := time.Since(reqStart)
+
 		if streamErr != nil {
 			p.metrics.DecActiveRequests("gateway", req.Model)
 			statusCode := routing.ExtractStatusCode(streamErr)
@@ -663,6 +827,7 @@ func (p *DataPipeline) ExecuteChatStream(
 		}
 
 		// Stream opened successfully!
+		p.resolver.RecordLatency(target.ProviderID, reqDuration)
 		p.breakers.Get(target.ProviderID).RecordSuccess()
 		upstreamCh = ch
 		targetCopy := target
@@ -689,6 +854,8 @@ func (p *DataPipeline) ExecuteChatStream(
 
 		var finalUsage *provider.Usage
 		var streamErr error
+		ttftRecorded := false
+		var anonymizedResp strings.Builder
 
 		for ev := range upstreamCh {
 			if ev.Usage != nil {
@@ -698,9 +865,26 @@ func (p *DataPipeline) ExecuteChatStream(
 				streamErr = ev.Err
 			}
 
-			// Step 6: PII deanonymization on streamed content chunks
-			if ev.Content != "" && ev.Err == nil {
-				ev.Content = p.deanonymizeText(ev.Content, piiSessions)
+			if !ttftRecorded && ev.Err == nil && (ev.Content != "" || ev.ReasoningContent != "") {
+				ttftRecorded = true
+				p.metrics.ObserveTTFT(activeProv.Name(), req.Model, float64(time.Since(start).Milliseconds()))
+			}
+
+			if ev.Content != "" && ev.Err == nil && anonymizedResp.Len() < 4096 {
+				anonymizedResp.WriteString(ev.Content)
+			}
+
+			// Step 6: Unified Plugin Stream Pipeline (chunk-boundary safe PII restoration + custom stream plugins)
+			if ev.Err == nil {
+				if pErr := p.plugins.ExecuteOnStreamEvent(ctx, plCtx, &ev); pErr != nil {
+					streamErr = pErr
+					ev = provider.StreamEvent{Err: normalize.NewGatewayError(http.StatusBadRequest, "invalid_request_error", "stream_plugin_blocked", pErr.Error(), nil)}
+					select {
+					case outCh <- ev:
+					case <-ctx.Done():
+					}
+					break
+				}
 			}
 
 			select {
@@ -708,6 +892,38 @@ func (p *DataPipeline) ExecuteChatStream(
 			case <-ctx.Done():
 				return
 			}
+		}
+
+		// Flush any trailing partial placeholder prefix held across SSE chunk boundaries.
+		if streamErr == nil {
+			var flushContent, flushReasoning string
+			if plCtx.StreamRestorer != nil {
+				flushContent = plCtx.StreamRestorer.Flush()
+			}
+			if plCtx.ReasoningRestorer != nil {
+				flushReasoning = plCtx.ReasoningRestorer.Flush()
+			}
+			var flushTools []provider.ToolCall
+			for idx, restorer := range plCtx.ToolArgRestorers {
+				if restorer == nil {
+					continue
+				}
+				if flushed := restorer.Flush(); flushed != "" {
+					flushTools = append(flushTools, provider.ToolCall{
+						Index:    idx,
+						Type:     "function",
+						Function: provider.FunctionCall{Arguments: flushed},
+					})
+				}
+			}
+			if flushContent != "" || flushReasoning != "" || len(flushTools) > 0 {
+				select {
+				case outCh <- provider.StreamEvent{Content: flushContent, ReasoningContent: flushReasoning, ToolCalls: flushTools}:
+				case <-ctx.Done():
+					return
+				}
+			}
+			_ = p.plugins.ExecuteOnStreamComplete(ctx, plCtx)
 		}
 
 		// Stream completed — record metrics and emit usage event asynchronously
@@ -721,26 +937,37 @@ func (p *DataPipeline) ExecuteChatStream(
 		p.metrics.RecordRequest(activeProv.Name(), req.Model, "200", "none")
 		p.metrics.ObserveLatency(activeProv.Name(), req.Model, "200", float64(latencyMs))
 
+		var evtMeta map[string]any
+		if anonymizedPrompt != "" || anonymizedResp.Len() > 0 {
+			evtMeta = map[string]any{
+				"anonymized_prompt":   anonymizedPrompt,
+				"anonymized_response": anonymizedResp.String(),
+			}
+		}
+
 		if finalUsage != nil {
 			observability.SetSpanAttribute(ctx, "prompt_tokens", finalUsage.PromptTokens)
 			observability.SetSpanAttribute(ctx, "completion_tokens", finalUsage.CompletionTokens)
 			p.metrics.AddTokens(activeProv.Name(), req.Model, "prompt", uint64(finalUsage.PromptTokens))
 			p.metrics.AddTokens(activeProv.Name(), req.Model, "completion", uint64(finalUsage.CompletionTokens))
+			gwMiddleware.RecordTokens(ctx, finalUsage.TotalTokens)
 			p.emitUsageEvent(&usage.UsageEvent{
 				RequestID:      pCtx.RequestID,
 				OrgID:          pCtx.OrgID,
 				APIKeyID:       pCtx.APIKeyID,
 				AppID:          pCtx.AppID,
+				UserID:         pCtx.UserID,
 				ProviderID:     &activeTarget.ProviderID,
 				ModelID:        &activeTarget.ModelID,
 				InputTokens:    finalUsage.PromptTokens,
 				OutputTokens:   finalUsage.CompletionTokens,
 				TotalTokens:    finalUsage.TotalTokens,
 				UsageAvailable: true,
-				EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, activeTarget.ModelID, finalUsage.PromptTokens, finalUsage.CompletionTokens),
+				EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, activeTarget.ModelID, finalUsage.PromptTokens, finalUsage.CompletionTokens, 1.0),
 				LatencyMs:      &latencyMs,
 				Status:         "success",
 				Currency:       "USD",
+				Metadata:       evtMeta,
 				CreatedAt:      time.Now(),
 			})
 		} else {
@@ -749,12 +976,14 @@ func (p *DataPipeline) ExecuteChatStream(
 				OrgID:          pCtx.OrgID,
 				APIKeyID:       pCtx.APIKeyID,
 				AppID:          pCtx.AppID,
+				UserID:         pCtx.UserID,
 				ProviderID:     &activeTarget.ProviderID,
 				ModelID:        &activeTarget.ModelID,
 				UsageAvailable: false,
 				LatencyMs:      &latencyMs,
 				Status:         "success",
 				Currency:       "USD",
+				Metadata:       evtMeta,
 				CreatedAt:      time.Now(),
 			})
 		}
@@ -765,6 +994,14 @@ func (p *DataPipeline) ExecuteChatStream(
 
 func (p *DataPipeline) emitUsageEvent(evt *usage.UsageEvent) {
 	if p.usageChan != nil && evt != nil {
+		if evt.UserID != nil && *evt.UserID != "" {
+			if evt.Metadata == nil {
+				evt.Metadata = make(map[string]any)
+			}
+			if _, exists := evt.Metadata["user"]; !exists {
+				evt.Metadata["user"] = *evt.UserID
+			}
+		}
 		select {
 		case p.usageChan <- evt:
 		default:
@@ -786,6 +1023,11 @@ func (p *DataPipeline) ExecuteEmbeddings(
 	}
 	if req == nil || req.Model == "" || len(req.Input) == 0 {
 		return nil, normalize.ErrMissingModel
+	}
+
+	if err := p.checkGovernance(pCtx, req.Model); err != nil {
+		p.recordBlocked(pCtx, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
 	}
 
 	p.metrics.IncActiveRequests("gateway", req.Model)
@@ -816,6 +1058,11 @@ func (p *DataPipeline) ExecuteEmbeddings(
 			continue
 		}
 
+		if capErr := p.checkEmbeddingCapabilities(prov); capErr != nil {
+			lastErr = capErr
+			continue
+		}
+
 		execReq := *req
 		execReq.UpstreamModel = target.UpstreamModel
 		if execReq.UpstreamModel == "" {
@@ -824,10 +1071,13 @@ func (p *DataPipeline) ExecuteEmbeddings(
 
 		maxRetries := routing.DefaultMaxRetries
 		for attempt := 0; attempt <= maxRetries; attempt++ {
+			reqStart := time.Now()
 			resp, embErr := prov.Embeddings(ctx, &execReq)
+			reqDuration := time.Since(reqStart)
 			latencyMs := time.Since(start).Milliseconds()
 
 			if embErr == nil {
+				p.resolver.RecordLatency(target.ProviderID, reqDuration)
 				cb.RecordSuccess()
 				observability.SetSpanAttribute(ctx, "provider", prov.Name())
 				observability.SetSpanAttribute(ctx, "prompt_tokens", resp.Usage.PromptTokens)
@@ -835,6 +1085,7 @@ func (p *DataPipeline) ExecuteEmbeddings(
 				p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
 				p.metrics.ObserveLatency(prov.Name(), req.Model, "200", float64(latencyMs))
 				p.metrics.AddTokens(prov.Name(), req.Model, "prompt", uint64(resp.Usage.PromptTokens))
+				gwMiddleware.RecordTokens(ctx, resp.Usage.PromptTokens)
 
 				latMs := latencyMs
 				p.emitUsageEvent(&usage.UsageEvent{
@@ -842,13 +1093,14 @@ func (p *DataPipeline) ExecuteEmbeddings(
 					OrgID:          pCtx.OrgID,
 					APIKeyID:       pCtx.APIKeyID,
 					AppID:          pCtx.AppID,
+					UserID:         pCtx.UserID,
 					ProviderID:     &target.ProviderID,
 					ModelID:        &target.ModelID,
 					InputTokens:    resp.Usage.PromptTokens,
 					OutputTokens:   0,
 					TotalTokens:    resp.Usage.PromptTokens,
 					UsageAvailable: true,
-					EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, resp.Usage.PromptTokens, 0),
+					EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, resp.Usage.PromptTokens, 0, 1.0),
 					LatencyMs:      &latMs,
 					Status:         "success",
 					Currency:       "USD",
@@ -885,20 +1137,26 @@ func (p *DataPipeline) ExecuteEmbeddings(
 	return nil, normalize.NewGatewayError(http.StatusBadGateway, "api_error", "no_healthy_provider", "no healthy upstream provider targets available for model "+req.Model, nil)
 }
 
-func (p *DataPipeline) deanonymizeText(text string, sessions []*pii.Session) string {
-	if text == "" {
-		return text
+// recordBlocked records security / policy interception metrics and emits an
+// error UsageEvent carrying the interception error code so Prometheus and
+// PostgreSQL interception summaries stay aligned.
+func (p *DataPipeline) recordBlocked(pCtx *PipelineContext, model string, err error, latencyMs int64) {
+	code := "policy_blocked"
+	var gwErr *normalize.GatewayError
+	if errors.As(err, &gwErr) && gwErr.Code != "" {
+		code = gwErr.Code
 	}
-	restored := text
-	for _, session := range sessions {
-		if session == nil {
-			continue
-		}
-		if out, err := p.piiEngine.Deanonymize(restored, session); err == nil {
-			restored = out
-		}
+	reason := code
+	switch code {
+	case "pii_violation":
+		reason = "pii"
+	case "guardrail_blocked":
+		reason = "guardrail_prompt_injection"
 	}
-	return restored
+	if p.metrics != nil {
+		p.metrics.RecordBlocked(reason, model)
+	}
+	p.emitErrorUsageEvent(pCtx, nil, model, err, latencyMs)
 }
 
 // emitErrorUsageEvent records a failed request as a UsageEvent so the request
@@ -911,10 +1169,7 @@ func (p *DataPipeline) emitErrorUsageEvent(pCtx *PipelineContext, target *routin
 	}
 	code := ""
 	var gwErr *normalize.GatewayError
-	if asErr, ok := err.(*normalize.GatewayError); ok {
-		gwErr = asErr
-	}
-	if gwErr != nil {
+	if errors.As(err, &gwErr) {
 		code = gwErr.Code
 	}
 	errorCode := code
@@ -923,6 +1178,7 @@ func (p *DataPipeline) emitErrorUsageEvent(pCtx *PipelineContext, target *routin
 		OrgID:          pCtx.OrgID,
 		APIKeyID:       pCtx.APIKeyID,
 		AppID:          pCtx.AppID,
+		UserID:         pCtx.UserID,
 		UsageAvailable: false,
 		ErrorCode:      &errorCode,
 		LatencyMs:      &latencyMs,
@@ -947,18 +1203,24 @@ func (p *DataPipeline) serveCachedResponse(ctx context.Context, pCtx *PipelineCo
 	p.metrics.RecordCacheHit(cached.Model)
 	latencyMs := time.Since(start).Milliseconds()
 	target := route.Targets[0]
+	ratio := 0.0
+	if r, ok := target.Metadata["cache_billing_ratio"].(float64); ok {
+		ratio = r
+	}
 	p.emitUsageEvent(&usage.UsageEvent{
 		RequestID:      pCtx.RequestID,
 		OrgID:          pCtx.OrgID,
 		APIKeyID:       pCtx.APIKeyID,
 		AppID:          pCtx.AppID,
+		UserID:         pCtx.UserID,
 		ProviderID:     &target.ProviderID,
 		ModelID:        &target.ModelID,
 		InputTokens:    cached.Usage.PromptTokens,
 		OutputTokens:   cached.Usage.CompletionTokens,
 		TotalTokens:    cached.Usage.TotalTokens,
 		UsageAvailable: true,
-		EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, cached.Usage.PromptTokens, cached.Usage.CompletionTokens),
+		CacheHit:       true,
+		EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, cached.Usage.PromptTokens, cached.Usage.CompletionTokens, ratio),
 		LatencyMs:      &latencyMs,
 		Status:         "success",
 		Currency:       "USD",
@@ -966,4 +1228,88 @@ func (p *DataPipeline) serveCachedResponse(ctx context.Context, pCtx *PipelineCo
 		CreatedAt:      time.Now(),
 	})
 	return cached
+}
+
+func (p *DataPipeline) ExecuteRerank(ctx context.Context, pCtx *PipelineContext, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	if pCtx.APIKey != nil {
+		if err := p.checkGovernance(pCtx, req.Model); err != nil {
+			return nil, err
+		}
+	}
+
+	route, err := p.resolveRoute(ctx, pCtx, req.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	targets := p.getOrderedTargets(route)
+	var lastErr error
+
+	for _, target := range targets {
+		cb := p.breakers.Get(target.ProviderID)
+		if !cb.IsAvailable() {
+			continue
+		}
+
+		prov, err := p.lookupProvider(target.ProviderID, req.Model)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		if !prov.Capabilities().Rerank {
+			lastErr = normalize.NewGatewayError(http.StatusNotImplemented, "not_implemented", "capability_missing",
+				fmt.Sprintf("provider %q does not support rerank", prov.Name()), nil)
+			continue
+		}
+
+		req.UpstreamModel = target.ModelID
+		start := time.Now()
+		resp, err := prov.Rerank(ctx, req)
+		latency := time.Since(start)
+
+		if r, ok := p.resolver.(*routing.MemoryResolver); ok {
+			r.RecordLatency(target.ProviderID, latency)
+		}
+
+		if err != nil {
+			if isClientGone(ctx, err) {
+				return nil, err
+			}
+			lastErr = err
+			cb.RecordFailure(routing.ExtractStatusCode(err))
+			continue
+		}
+
+		cb.RecordSuccess()
+		p.metrics.RecordRequest(target.ProviderID, req.Model, "200", "")
+		gwMiddleware.RecordTokens(ctx, resp.Usage.TotalTokens)
+
+		latMs := latency.Milliseconds()
+		p.emitUsageEvent(&usage.UsageEvent{
+			RequestID:      pCtx.RequestID,
+			OrgID:          pCtx.OrgID,
+			APIKeyID:       pCtx.APIKeyID,
+			AppID:          pCtx.AppID,
+			UserID:         pCtx.UserID,
+			ProviderID:     &target.ProviderID,
+			ModelID:        &target.ModelID,
+			InputTokens:    resp.Usage.PromptTokens,
+			OutputTokens:   resp.Usage.CompletionTokens,
+			TotalTokens:    resp.Usage.TotalTokens,
+			UsageAvailable: true,
+			EstimatedCost:  p.estimateCost(ctx, pCtx.OrgID, target.ModelID, resp.Usage.PromptTokens, resp.Usage.CompletionTokens, 1.0),
+			LatencyMs:      &latMs,
+			Status:         "success",
+			Currency:       "USD",
+			CreatedAt:      time.Now(),
+		})
+
+		return resp, nil
+	}
+
+	if lastErr == nil {
+		lastErr = normalize.ErrNoHealthyUpstream
+	}
+	return nil, lastErr
 }

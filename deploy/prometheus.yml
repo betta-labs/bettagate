@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 10s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: "bettagate-gateway"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["bettagate:8080"]
+  - job_name: "bettagate-admin"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["bettagate:8081"]

@@ -52,3 +52,57 @@ func TestEngine_CustomRule_BlockAndSanitize(t *testing.T) {
 		t.Errorf("unexpected sanitized text: %s", res.SanitizedText)
 	}
 }
+
+func TestEngine_CustomRule_RemoveAndReplace(t *testing.T) {
+	engine := NewEngine()
+	engine.AddRule(&domainGuard.GuardrailRule{
+		ID:       "rule-rm",
+		Name:     "Secret Project",
+		Category: domainGuard.CategoryBlacklist,
+		Action:   domainGuard.ActionBlock,
+		Patterns: []string{"project_apollo"},
+		Status:   "active",
+	})
+
+	// Pre-compiled regex should match case-insensitively.
+	res, err := engine.Evaluate(context.Background(), "Discuss PROJECT_APOLLO details")
+	if err != nil || res == nil || res.Action != domainGuard.ActionBlock {
+		t.Fatalf("expected ActionBlock on active rule, got res=%+v err=%v", res, err)
+	}
+
+	// Removing rule stops matching immediately.
+	engine.RemoveRule("rule-rm")
+	res, err = engine.Evaluate(context.Background(), "Discuss PROJECT_APOLLO details")
+	if err != nil || res != nil {
+		t.Fatalf("expected nil after RemoveRule, got res=%+v err=%v", res, err)
+	}
+
+	// ReplaceRules loads only active rules atomically and clears old ones.
+	engine.ReplaceRules([]*domainGuard.GuardrailRule{
+		{
+			ID:       "rule-new",
+			Name:     "New Active Rule",
+			Category: domainGuard.CategoryBlacklist,
+			Action:   domainGuard.ActionBlock,
+			Patterns: []string{"forbidden_phrase"},
+			Status:   "active",
+		},
+		{
+			ID:       "rule-inactive",
+			Name:     "Inactive Rule",
+			Category: domainGuard.CategoryBlacklist,
+			Action:   domainGuard.ActionBlock,
+			Patterns: []string{"disabled_phrase"},
+			Status:   "disabled",
+		},
+	})
+
+	res, err = engine.Evaluate(context.Background(), "contains FORBIDDEN_PHRASE here")
+	if err != nil || res == nil || res.Action != domainGuard.ActionBlock {
+		t.Fatalf("expected ActionBlock from ReplaceRules active rule, got res=%+v err=%v", res, err)
+	}
+	res, err = engine.Evaluate(context.Background(), "contains disabled_phrase here")
+	if err != nil || res != nil {
+		t.Fatalf("expected nil for disabled rule in ReplaceRules, got res=%+v err=%v", res, err)
+	}
+}

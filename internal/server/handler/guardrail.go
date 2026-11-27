@@ -31,6 +31,11 @@ func (h *GuardrailHandler) Create(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "name and patterns are required", "missing_fields")
 		return
 	}
+	orgID, ok := resolveWritableOrg(w, r, rule.OrganizationID)
+	if !ok {
+		return
+	}
+	rule.OrganizationID = orgID
 
 	if rule.Action == "" {
 		rule.Action = domainGuard.ActionBlock
@@ -78,9 +83,15 @@ func (h *GuardrailHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "missing rule id", "missing_id")
 		return
 	}
+	if _, ok := resolveWritableOrg(w, r, ""); !ok {
+		return
+	}
 
 	if h.repo != nil {
 		_ = h.repo.Delete(r.Context(), id)
+	}
+	if h.engine != nil {
+		h.engine.RemoveRule(id)
 	}
 
 	normalize.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted"})

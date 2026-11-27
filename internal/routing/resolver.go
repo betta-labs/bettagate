@@ -72,6 +72,9 @@ type RouteTarget struct {
 	Weight         int                     `json:"weight"`   // Higher number = higher weight among same priority
 	Conditions     map[string]string       `json:"conditions,omitempty"`
 	ConditionRules []routing.ConditionRule `json:"condition_rules,omitempty"`
+	Status         string                  `json:"status,omitempty"`
+	MaxConcurrency int                     `json:"max_concurrency,omitempty"`
+	Metadata       map[string]any          `json:"metadata,omitempty"`
 }
 
 type ResolvedRoute struct {
@@ -94,6 +97,9 @@ func BuildRouteTargets(targets []routing.Target) []RouteTarget {
 			Weight:         t.Weight,
 			Conditions:     t.Conditions,
 			ConditionRules: t.ConditionRules,
+			Status:         t.Status,
+			MaxConcurrency: t.MaxConcurrency,
+			Metadata:       t.Metadata,
 		})
 	}
 	return out
@@ -115,17 +121,46 @@ type Resolver interface {
 	// UnregisterRule removes a previously registered rule from memory so
 	// deletions take effect immediately instead of waiting for a restart.
 	UnregisterRule(orgID, matchModel string)
+	// RecordLatency reports a successful request latency for a provider.
+	RecordLatency(providerID string, latency time.Duration)
 }
 
 type MemoryResolver struct {
-	mu    sync.RWMutex
-	rules map[string]map[string]*ResolvedRoute // orgID -> (matchModel -> ResolvedRoute)
+	mu        sync.RWMutex
+	rules     map[string]map[string]*ResolvedRoute // orgID -> (matchModel -> ResolvedRoute)
+	selectors map[routing.Strategy]Selector
+	latencies *LatencyRegistry
 }
 
 func NewMemoryResolver() *MemoryResolver {
+	latencies := NewLatencyRegistry(nil)
 	return &MemoryResolver{
-		rules: make(map[string]map[string]*ResolvedRoute),
+		rules:     make(map[string]map[string]*ResolvedRoute),
+		latencies: latencies,
+		selectors: map[routing.Strategy]Selector{
+			routing.StrategyExplicit:     &PrioritySelector{},
+			routing.StrategyFailover:     &PrioritySelector{},
+			routing.StrategyWeighted:     NewSmoothWeightedSelector(),
+			routing.StrategyRoundRobin:   NewSmoothWeightedSelector(),
+			routing.StrategyCanary:       NewCanaryWeightedSelector(),
+			routing.StrategyLeastLatency: &LeastLatencySelector{latencies: latencies},
+		},
 	}
+}
+
+func (r *MemoryResolver) SetLatencyStore(store LatencyStore) {
+	r.latencies.store = store
+	if s, ok := r.selectors[routing.StrategyLeastLatency].(*LeastLatencySelector); ok {
+		s.latencies = r.latencies
+	}
+}
+
+func (r *MemoryResolver) RecordLatency(providerID string, latency time.Duration) {
+	r.latencies.RecordLatency(providerID, latency)
+}
+
+func (r *MemoryResolver) GetLatencyRegistry() *LatencyRegistry {
+	return r.latencies
 }
 
 func (r *MemoryResolver) RegisterRule(rule *routing.Rule, targets []RouteTarget) {
@@ -217,25 +252,50 @@ func (r *MemoryResolver) ResolveWithMetadata(ctx context.Context, orgID, modelAl
 
 	// 1. Try exact org rules
 	if orgRules, ok := r.rules[orgID]; ok {
-		if route, ok := orgRules[modelAlias]; ok {
-			return r.filterConditions(route, attrs), nil
-		}
-		if route, ok := orgRules["*"]; ok {
+		if route, ok := r.findBestMatch(orgRules, modelAlias); ok {
 			return r.filterConditions(route, attrs), nil
 		}
 	}
 
 	// 2. Fallback to global wildcard org ("*") rules
 	if globalRules, ok := r.rules["*"]; ok {
-		if route, ok := globalRules[modelAlias]; ok {
-			return r.filterConditions(route, attrs), nil
-		}
-		if route, ok := globalRules["*"]; ok {
+		if route, ok := r.findBestMatch(globalRules, modelAlias); ok {
 			return r.filterConditions(route, attrs), nil
 		}
 	}
 
 	return nil, normalize.ErrModelNotFound
+}
+
+func (r *MemoryResolver) findBestMatch(rules map[string]*ResolvedRoute, alias string) (*ResolvedRoute, bool) {
+	// 1. Exact match
+	if route, ok := rules[alias]; ok {
+		return route, true
+	}
+
+	// 2. Wildcard match (e.g. gpt-4o*)
+	// We sort keys to ensure deterministic matching (longest prefix wins)
+	var keys []string
+	for k := range rules {
+		if strings.HasSuffix(k, "*") && k != "*" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+
+	for _, k := range keys {
+		prefix := strings.TrimSuffix(k, "*")
+		if strings.HasPrefix(alias, prefix) {
+			return rules[k], true
+		}
+	}
+
+	// 3. Catch-all wildcard
+	if route, ok := rules["*"]; ok {
+		return route, true
+	}
+
+	return nil, false
 }
 
 // filterConditions returns a copy of the route containing only targets whose

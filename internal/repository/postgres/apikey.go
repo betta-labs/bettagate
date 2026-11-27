@@ -33,9 +33,11 @@ func (r *APIKeyRepository) Create(ctx context.Context, key *apikey.APIKey) error
 
 	query := `
 		INSERT INTO api_keys (
-			id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, expires_at, monthly_budget_usd, metadata, created_at
+			id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, expires_at, monthly_budget_usd,
+			rpm_limit, tpm_limit, max_concurrency, allowed_models, denied_models, metadata, created_at
 		) VALUES (
-			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE(NULLIF($13, '0001-01-01T00:00:00Z'::timestamptz), now())
+			COALESCE(NULLIF($1, '')::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+			$12, $13, $14, $15, $16, $17, COALESCE(NULLIF($18, '0001-01-01T00:00:00Z'::timestamptz), now())
 		) RETURNING id, created_at
 	`
 
@@ -51,6 +53,11 @@ func (r *APIKeyRepository) Create(ctx context.Context, key *apikey.APIKey) error
 		key.Status,
 		key.ExpiresAt,
 		key.MonthlyBudgetUSD,
+		key.RPMLimit,
+		key.TPMLimit,
+		key.MaxConcurrency,
+		key.AllowedModels,
+		key.DeniedModels,
 		metadataJSON,
 		key.CreatedAt,
 	).Scan(&key.ID, &key.CreatedAt)
@@ -67,7 +74,8 @@ func (r *APIKeyRepository) GetByHash(ctx context.Context, hash string) (*apikey.
 	}
 
 	query := `
-		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
+		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, 
+		       rpm_limit, tpm_limit, max_concurrency, allowed_models, denied_models, metadata, created_at
 		FROM api_keys
 		WHERE key_hash = $1
 	`
@@ -88,6 +96,11 @@ func (r *APIKeyRepository) GetByHash(ctx context.Context, hash string) (*apikey.
 		&key.LastUsedAt,
 		&key.ExpiresAt,
 		&key.MonthlyBudgetUSD,
+		&key.RPMLimit,
+		&key.TPMLimit,
+		&key.MaxConcurrency,
+		&key.AllowedModels,
+		&key.DeniedModels,
 		&metadataJSON,
 		&key.CreatedAt,
 	)
@@ -108,7 +121,8 @@ func (r *APIKeyRepository) GetByHash(ctx context.Context, hash string) (*apikey.
 
 func (r *APIKeyRepository) GetByID(ctx context.Context, id string) (*apikey.APIKey, error) {
 	query := `
-		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
+		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, 
+		       rpm_limit, tpm_limit, max_concurrency, allowed_models, denied_models, metadata, created_at
 		FROM api_keys
 		WHERE id = $1::uuid
 	`
@@ -129,6 +143,11 @@ func (r *APIKeyRepository) GetByID(ctx context.Context, id string) (*apikey.APIK
 		&key.LastUsedAt,
 		&key.ExpiresAt,
 		&key.MonthlyBudgetUSD,
+		&key.RPMLimit,
+		&key.TPMLimit,
+		&key.MaxConcurrency,
+		&key.AllowedModels,
+		&key.DeniedModels,
 		&metadataJSON,
 		&key.CreatedAt,
 	)
@@ -149,7 +168,8 @@ func (r *APIKeyRepository) GetByID(ctx context.Context, id string) (*apikey.APIK
 
 func (r *APIKeyRepository) ListByOrgID(ctx context.Context, orgID string) ([]*apikey.APIKey, error) {
 	query := `
-		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
+		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, 
+		       rpm_limit, tpm_limit, max_concurrency, allowed_models, denied_models, metadata, created_at
 		FROM api_keys
 		WHERE organization_id = $1::uuid
 		ORDER BY created_at DESC
@@ -179,6 +199,11 @@ func (r *APIKeyRepository) ListByOrgID(ctx context.Context, orgID string) ([]*ap
 			&key.LastUsedAt,
 			&key.ExpiresAt,
 			&key.MonthlyBudgetUSD,
+			&key.RPMLimit,
+			&key.TPMLimit,
+			&key.MaxConcurrency,
+			&key.AllowedModels,
+			&key.DeniedModels,
 			&metadataJSON,
 			&key.CreatedAt,
 		); err != nil {
@@ -195,7 +220,8 @@ func (r *APIKeyRepository) ListByOrgID(ctx context.Context, orgID string) ([]*ap
 
 func (r *APIKeyRepository) ListAll(ctx context.Context) ([]*apikey.APIKey, error) {
 	query := `
-		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, metadata, created_at
+		SELECT id, organization_id, application_id, project_id, name, key_prefix, key_hash, masked_key, status, last_used_at, expires_at, monthly_budget_usd, 
+		       rpm_limit, tpm_limit, max_concurrency, allowed_models, denied_models, metadata, created_at
 		FROM api_keys
 		ORDER BY created_at DESC
 	`
@@ -224,6 +250,11 @@ func (r *APIKeyRepository) ListAll(ctx context.Context) ([]*apikey.APIKey, error
 			&key.LastUsedAt,
 			&key.ExpiresAt,
 			&key.MonthlyBudgetUSD,
+			&key.RPMLimit,
+			&key.TPMLimit,
+			&key.MaxConcurrency,
+			&key.AllowedModels,
+			&key.DeniedModels,
 			&metadataJSON,
 			&key.CreatedAt,
 		); err != nil {
@@ -257,10 +288,15 @@ func (r *APIKeyRepository) Update(ctx context.Context, key *apikey.APIKey) error
 			name = COALESCE(NULLIF($2, ''), name),
 			monthly_budget_usd = COALESCE($3, monthly_budget_usd),
 			project_id = COALESCE($4, project_id),
-			application_id = COALESCE($5::uuid, application_id)
+			application_id = COALESCE($5::uuid, application_id),
+			rpm_limit = COALESCE($6, rpm_limit),
+			tpm_limit = COALESCE($7, tpm_limit),
+			max_concurrency = COALESCE($8, max_concurrency),
+			allowed_models = COALESCE($9, allowed_models),
+			denied_models = COALESCE($10, denied_models)
 		WHERE id = $1::uuid
 	`
-	if _, err := r.pool.Exec(ctx, query, key.ID, key.Name, key.MonthlyBudgetUSD, key.ProjectID, key.AppID); err != nil {
+	if _, err := r.pool.Exec(ctx, query, key.ID, key.Name, key.MonthlyBudgetUSD, key.ProjectID, key.AppID, key.RPMLimit, key.TPMLimit, key.MaxConcurrency, key.AllowedModels, key.DeniedModels); err != nil {
 		return fmt.Errorf("apikey: update failed: %w", err)
 	}
 	return nil

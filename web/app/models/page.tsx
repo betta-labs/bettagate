@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { api, ModelEntity, Provider, ProviderTemplate } from "../../lib/api";
-import { Plus, Boxes, Trash2 } from "lucide-react";
-import { useToast, PageHeader, EmptyState, Modal } from "../../components/ui";
+import { api, DiscoveredModel, getErrorMessage, ModelEntity, Provider, ProviderTemplate } from "../../lib/api";
+import { Plus, Boxes, Trash2, RefreshCw, Check } from "lucide-react";
+import { useToast, PageHeader, EmptyState, Modal, Button } from "../../components/ui";
 import { useI18n } from "../../lib/i18n";
 
 function formatPrice(value: number | null | undefined): string {
@@ -29,6 +29,16 @@ export default function ModelsPage() {
     const [inputPrice, setInputPrice] = useState<number>(0);
     const [outputPrice, setOutputPrice] = useState<number>(0);
     const [submitting, setSubmitting] = useState(false);
+
+    // Discover & Sync Modal state
+    const [showDiscoverModal, setShowDiscoverModal] = useState(false);
+    const [discoverProviderId, setDiscoverProviderId] = useState("");
+    const [discovering, setDiscovering] = useState(false);
+    const [discoveredModels, setDiscoveredModels] = useState<DiscoveredModel[]>([]);
+    const [discoverSource, setDiscoverSource] = useState("");
+    const [discoverWarning, setDiscoverWarning] = useState("");
+    const [selectedSyncIds, setSelectedSyncIds] = useState<string[]>([]);
+    const [syncing, setSyncing] = useState(false);
 
     const activeTemplateModels = useMemo(() => {
         const activeP = providers.find((x) => x.id === providerId);
@@ -122,6 +132,59 @@ export default function ModelsPage() {
         setShowModal(true);
     };
 
+    const runDiscovery = async (pId: string) => {
+        if (!pId) return;
+        setDiscovering(true);
+        setDiscoverWarning("");
+        try {
+            const res = await api.discoverProviderModels(pId);
+            setDiscoveredModels(res.data || []);
+            setDiscoverSource(res.source || "");
+            setDiscoverWarning(res.warning || "");
+            const freshIds = (res.data || [])
+                .filter((m) => !m.already_registered)
+                .map((m) => m.id);
+            setSelectedSyncIds(freshIds);
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err, t("common.error")));
+            setDiscoveredModels([]);
+        } finally {
+            setDiscovering(false);
+        }
+    };
+
+    const openDiscoverModal = () => {
+        if (providers.length === 0) {
+            toast.error(t("models.noProviders"));
+            return;
+        }
+        const initialId = discoverProviderId || providerId || providers[0].id;
+        setDiscoverProviderId(initialId);
+        setShowDiscoverModal(true);
+        void runDiscovery(initialId);
+    };
+
+    const toggleSyncModel = (id: string) => {
+        setSelectedSyncIds((prev) =>
+            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+        );
+    };
+
+    const handleSyncSelected = async () => {
+        if (!discoverProviderId || selectedSyncIds.length === 0) return;
+        setSyncing(true);
+        try {
+            const res = await api.syncProviderModels(discoverProviderId, selectedSyncIds, true);
+            toast.success(`Imported ${res.imported?.length || 0} model(s)`);
+            setShowDiscoverModal(false);
+            await loadData();
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err, t("models.registerFailed")));
+        } finally {
+            setSyncing(false);
+        }
+    };
+
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!providerId) {
@@ -146,8 +209,8 @@ export default function ModelsPage() {
             setShowModal(false);
             loadData();
             toast.success(t("common.saved"));
-        } catch (err: any) {
-            toast.error(err.message || t("models.registerFailed"));
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err, t("models.registerFailed")));
         } finally {
             setSubmitting(false);
         }
@@ -164,8 +227,8 @@ export default function ModelsPage() {
                 loadData();
                 toast.success(t("common.deleted"));
             })
-            .catch((err: any) => {
-                toast.error(err.message || t("common.deleteFailed"));
+            .catch((err: unknown) => {
+                toast.error(getErrorMessage(err, t("common.deleteFailed")));
             });
     };
 
@@ -180,14 +243,24 @@ export default function ModelsPage() {
                 title={t("models.title")}
                 subtitle={t("models.subtitle")}
                 action={
-                    <button
-                        onClick={openRegisterModal}
-                        className="btn btn-primary"
-                        disabled={loading}
-                    >
-                        <Plus style={{ width: "16px", height: "16px" }} />
-                        {t("models.register")}
-                    </button>
+                    <div style={{ display: "flex", gap: "0.5rem" }}>
+                        <Button
+                            variant="secondary"
+                            icon={<RefreshCw style={{ width: "15px", height: "15px" }} />}
+                            onClick={openDiscoverModal}
+                            disabled={loading || providers.length === 0}
+                        >
+                            {t("models.discover")}
+                        </Button>
+                        <button
+                            onClick={openRegisterModal}
+                            className="btn btn-primary"
+                            disabled={loading}
+                        >
+                            <Plus style={{ width: "16px", height: "16px" }} />
+                            {t("models.register")}
+                        </button>
+                    </div>
                 }
             />
 
@@ -224,9 +297,9 @@ export default function ModelsPage() {
                     style={{
                         display: "grid",
                         gridTemplateColumns:
-                            "repeat(auto-fill, minmax(280px, 1fr))",
+                            "repeat(auto-fill, minmax(290px, 1fr))",
                         gap: "1.25rem",
-                        alignItems: "start",
+                        alignItems: "stretch",
                     }}
                 >
                     {models.map((m) => (
@@ -236,6 +309,8 @@ export default function ModelsPage() {
                             style={{
                                 display: "flex",
                                 flexDirection: "column",
+                                justifyContent: "space-between",
+                                padding: "1.25rem",
                             }}
                         >
                             <div>
@@ -243,18 +318,20 @@ export default function ModelsPage() {
                                     style={{
                                         display: "flex",
                                         justifyContent: "space-between",
-                                        alignItems: "flex-start",
+                                        alignItems: "center",
                                         marginBottom: "0.75rem",
                                     }}
                                 >
                                     <span
                                         style={{
                                             fontSize: "0.75rem",
+                                            fontFamily: "var(--font-mono)",
                                             fontWeight: 600,
                                             color: "var(--accent)",
                                             background: "var(--info-surface)",
-                                            padding: "0.2rem 0.55rem",
-                                            borderRadius: "9999px",
+                                            padding: "0.15rem 0.5rem",
+                                            borderRadius: "4px",
+                                            border: "1px solid var(--border)",
                                         }}
                                     >
                                         {getProviderName(m.provider_id)}
@@ -265,9 +342,10 @@ export default function ModelsPage() {
                                 </div>
                                 <h3
                                     style={{
-                                        fontSize: "1.1rem",
+                                        fontSize: "1.05rem",
                                         fontWeight: 600,
-                                        marginBottom: "0.25rem",
+                                        marginBottom: "0.2rem",
+                                        color: "var(--foreground)",
                                     }}
                                 >
                                     {m.display_name}
@@ -277,7 +355,7 @@ export default function ModelsPage() {
                                         fontSize: "0.75rem",
                                         color: "var(--muted-foreground)",
                                         fontFamily: "var(--font-mono)",
-                                        marginBottom: "0.5rem",
+                                        marginBottom: "1rem",
                                     }}
                                 >
                                     ID: {m.provider_model_id}
@@ -285,15 +363,14 @@ export default function ModelsPage() {
 
                                 <div
                                     style={{
-                                        background: "var(--surface-sunken)",
-                                        borderRadius: "8px",
-                                        padding: "0.75rem",
-                                        fontSize: "0.8rem",
                                         display: "flex",
                                         flexDirection: "column",
-                                        gap: "0.35rem",
-                                        border: "1px solid var(--border)",
-                                        marginBottom: "0.5rem",
+                                        gap: "0.45rem",
+                                        fontSize: "0.8rem",
+                                        padding: "0.75rem 0",
+                                        borderTop: "1px solid var(--border)",
+                                        borderBottom: "1px solid var(--border)",
+                                        marginBottom: "0.75rem",
                                     }}
                                 >
                                     <div
@@ -309,7 +386,7 @@ export default function ModelsPage() {
                                         >
                                             {t("models.contextWindow")}
                                         </span>
-                                        <span style={{ fontWeight: 600 }}>
+                                        <span style={{ fontWeight: 600, fontFamily: "var(--font-mono)" }}>
                                             {m.context_window
                                                 ? `${(m.context_window / 1000).toFixed(0)}k`
                                                 : "—"}
@@ -331,6 +408,7 @@ export default function ModelsPage() {
                                         <span
                                             style={{
                                                 fontWeight: 600,
+                                                fontFamily: "var(--font-mono)",
                                                 color: "var(--success)",
                                             }}
                                         >
@@ -353,6 +431,7 @@ export default function ModelsPage() {
                                         <span
                                             style={{
                                                 fontWeight: 600,
+                                                fontFamily: "var(--font-mono)",
                                                 color: "var(--warning)",
                                             }}
                                         >
@@ -364,10 +443,9 @@ export default function ModelsPage() {
 
                             <div
                                 style={{
-                                    paddingTop: "0.6rem",
-                                    borderTop: "1px solid var(--border)",
                                     display: "flex",
                                     justifyContent: "flex-end",
+                                    alignItems: "center",
                                 }}
                             >
                                 <button
@@ -379,16 +457,20 @@ export default function ModelsPage() {
                                     style={{
                                         padding: "0.3rem 0.6rem",
                                         fontSize: "0.75rem",
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: "0.3rem",
                                     }}
                                     title={t("common.delete")}
                                     aria-label={t("common.delete")}
                                 >
                                     <Trash2
                                         style={{
-                                            width: "14px",
-                                            height: "14px",
+                                            width: "13px",
+                                            height: "13px",
                                         }}
                                     />
+                                    {t("common.delete")}
                                 </button>
                             </div>
                         </div>
@@ -544,6 +626,158 @@ export default function ModelsPage() {
                         </button>
                     </div>
                 </form>
+            </Modal>
+
+            {/* Discover & Sync Live Upstream Models Modal */}
+            <Modal
+                isOpen={showDiscoverModal}
+                onClose={() => setShowDiscoverModal(false)}
+                title={t("models.discoverTitle")}
+                maxWidth="640px"
+            >
+                <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+                    <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-end" }}>
+                        <div style={{ flex: 1 }}>
+                            <label className="form-label">{t("models.provider")}</label>
+                            <select
+                                className="form-select"
+                                value={discoverProviderId}
+                                onChange={(e) => {
+                                    setDiscoverProviderId(e.target.value);
+                                    void runDiscovery(e.target.value);
+                                }}
+                            >
+                                {providers.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.name} ({p.type})
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            icon={<RefreshCw style={{ width: "14px", height: "14px" }} />}
+                            loading={discovering}
+                            onClick={() => void runDiscovery(discoverProviderId)}
+                        >
+                            {t("models.fetchLive")}
+                        </Button>
+                    </div>
+
+                    {discoverSource && (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.78rem", color: "var(--muted-foreground)" }}>
+                            <span>
+                                Source:{" "}
+                                <strong style={{ color: discoverSource === "upstream" ? "var(--success)" : "var(--foreground)" }}>
+                                    {discoverSource === "upstream" ? t("models.sourceUpstream") : t("models.sourceFallback")}
+                                </strong>
+                                {" "}({discoveredModels.length})
+                            </span>
+                            <button
+                                type="button"
+                                className="btn btn-secondary"
+                                style={{ padding: "0.2rem 0.6rem", fontSize: "0.75rem" }}
+                                onClick={() =>
+                                    setSelectedSyncIds(
+                                        discoveredModels.filter((m) => !m.already_registered).map((m) => m.id),
+                                    )
+                                }
+                            >
+                                {t("models.selectAllNew")}
+                            </button>
+                        </div>
+                    )}
+
+                    {discoverWarning && (
+                        <p style={{ fontSize: "0.75rem", color: "var(--warning)", margin: 0 }}>
+                            Upstream /models fallback note: {discoverWarning}
+                        </p>
+                    )}
+
+                    <div
+                        style={{
+                            maxHeight: "320px",
+                            overflowY: "auto",
+                            border: "1px solid var(--border)",
+                            borderRadius: "6px",
+                        }}
+                    >
+                        {discovering ? (
+                            <p style={{ padding: "2rem", textAlign: "center", color: "var(--muted-foreground)" }}>
+                                {t("common.loading")}
+                            </p>
+                        ) : discoveredModels.length === 0 ? (
+                            <p style={{ padding: "2rem", textAlign: "center", color: "var(--muted-foreground)" }}>
+                                No models returned.
+                            </p>
+                        ) : (
+                            discoveredModels.map((m) => {
+                                const checked = selectedSyncIds.includes(m.id);
+                                return (
+                                    <label
+                                        key={m.id}
+                                        style={{
+                                            display: "flex",
+                                            alignItems: "center",
+                                            justifyContent: "space-between",
+                                            padding: "0.55rem 0.85rem",
+                                            borderBottom: "1px solid var(--border)",
+                                            cursor: m.already_registered ? "default" : "pointer",
+                                            opacity: m.already_registered ? 0.6 : 1,
+                                            gap: "0.75rem",
+                                        }}
+                                    >
+                                        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", minWidth: 0 }}>
+                                            <input
+                                                type="checkbox"
+                                                checked={m.already_registered || checked}
+                                                disabled={m.already_registered}
+                                                onChange={() => toggleSyncModel(m.id)}
+                                            />
+                                            <div style={{ minWidth: 0 }}>
+                                                <div style={{ fontFamily: "var(--font-mono)", fontSize: "0.82rem", fontWeight: 600 }}>
+                                                    {m.id}
+                                                </div>
+                                                {m.display_name && m.display_name !== m.id && (
+                                                    <div style={{ fontSize: "0.72rem", color: "var(--muted-foreground)" }}>
+                                                        {m.display_name}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexShrink: 0, fontSize: "0.72rem", fontFamily: "var(--font-mono)", color: "var(--muted-foreground)" }}>
+                                            {(m.input_price || m.output_price) ? (
+                                                <span>${m.input_price ?? 0} / ${m.output_price ?? 0}</span>
+                                            ) : null}
+                                            {m.already_registered && (
+                                                <span className="badge badge-active" style={{ display: "inline-flex", alignItems: "center", gap: "0.2rem" }}>
+                                                    <Check style={{ width: "11px", height: "11px" }} />
+                                                    {t("models.alreadyRegistered")}
+                                                </span>
+                                            )}
+                                        </div>
+                                    </label>
+                                );
+                            })
+                        )}
+                    </div>
+
+                    <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.75rem" }}>
+                        <Button type="button" variant="ghost" onClick={() => setShowDiscoverModal(false)}>
+                            {t("common.cancel")}
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="primary"
+                            loading={syncing}
+                            disabled={selectedSyncIds.length === 0 || discovering}
+                            onClick={() => void handleSyncSelected()}
+                        >
+                            {t("models.importSelected")} ({selectedSyncIds.length})
+                        </Button>
+                    </div>
+                </div>
             </Modal>
         </div>
     );

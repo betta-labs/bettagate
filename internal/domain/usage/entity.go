@@ -15,6 +15,7 @@ type UsageEvent struct {
 	OutputTokens   int            `json:"output_tokens"`
 	TotalTokens    int            `json:"total_tokens"`
 	UsageAvailable bool           `json:"usage_available"`
+	CacheHit       bool           `json:"cache_hit"`
 	EstimatedCost  *float64       `json:"estimated_cost,omitempty"`
 	Currency       string         `json:"currency"`
 	LatencyMs      *int64         `json:"latency_ms,omitempty"`
@@ -38,6 +39,26 @@ type UsageSummary struct {
 	TotalCost             float64   `json:"total_cost"`
 }
 
+// UserUsageSummary represents aggregated usage and costs per employee / user.
+type UserUsageSummary struct {
+	UserID                string  `json:"user_id"`
+	UserEmail             string  `json:"user_email,omitempty"`
+	TotalRequests         int64   `json:"total_requests"`
+	TotalPromptTokens     int64   `json:"total_prompt_tokens"`
+	TotalCompletionTokens int64   `json:"total_completion_tokens"`
+	TotalTokens           int64   `json:"total_tokens"`
+	TotalCost             float64 `json:"total_cost"`
+}
+
+// InterceptionSummary represents blocked request counts categorized by reason.
+type InterceptionSummary struct {
+	TotalBlocked     int64 `json:"total_blocked"`
+	PIIBlocked       int64 `json:"pii_blocked"`
+	GuardrailBlocked int64 `json:"guardrail_blocked"`
+	QuotaBlocked     int64 `json:"quota_blocked"`
+	RateLimitBlocked int64 `json:"rate_limit_blocked"`
+}
+
 // TimeseriesPoint is a per-day usage/cost/error rollup for dashboard charts.
 type TimeseriesPoint struct {
 	Day              time.Time `json:"day"`
@@ -50,7 +71,11 @@ type TimeseriesPoint struct {
 }
 
 func CalculateCost(inputTokens, outputTokens int, inputPrice1M, outputPrice1M float64) float64 {
+	return CalculateCostWithRatio(inputTokens, outputTokens, inputPrice1M, outputPrice1M, 1.0)
+}
+
+func CalculateCostWithRatio(inputTokens, outputTokens int, inputPrice1M, outputPrice1M float64, ratio float64) float64 {
 	inputCost := (float64(inputTokens) / 1_000_000.0) * inputPrice1M
 	outputCost := (float64(outputTokens) / 1_000_000.0) * outputPrice1M
-	return inputCost + outputCost
+	return (inputCost + outputCost) * ratio
 }

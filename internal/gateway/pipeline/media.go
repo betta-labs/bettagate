@@ -21,6 +21,10 @@ func (p *DataPipeline) ExecuteImageGeneration(ctx context.Context, pCtx *Pipelin
 	if req == nil || req.Model == "" {
 		return nil, normalize.ErrMissingModel
 	}
+	if err := p.checkGovernance(pCtx, req.Model); err != nil {
+		p.recordBlocked(pCtx, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
+	}
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
 	if err != nil {
 		p.emitErrorUsageEvent(pCtx, nil, req.Model, err, time.Since(start).Milliseconds())
@@ -49,7 +53,7 @@ func (p *DataPipeline) ExecuteImageGeneration(ctx context.Context, pCtx *Pipelin
 			p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
 			latencyMs := time.Since(start).Milliseconds()
 			p.emitUsageEvent(&usage.UsageEvent{
-				RequestID: pCtx.RequestID, OrgID: pCtx.OrgID, APIKeyID: pCtx.APIKeyID, AppID: pCtx.AppID,
+				RequestID: pCtx.RequestID, OrgID: pCtx.OrgID, APIKeyID: pCtx.APIKeyID, AppID: pCtx.AppID, UserID: pCtx.UserID,
 				ProviderID: &target.ProviderID, ModelID: &target.ModelID,
 				UsageAvailable: false, LatencyMs: &latencyMs, Status: "success", Currency: "USD",
 				Metadata: map[string]any{"media": "image"}, CreatedAt: time.Now(),
@@ -76,6 +80,10 @@ func (p *DataPipeline) ExecuteSpeech(ctx context.Context, pCtx *PipelineContext,
 	}
 	if req == nil || req.Model == "" {
 		return nil, normalize.ErrMissingModel
+	}
+	if err := p.checkGovernance(pCtx, req.Model); err != nil {
+		p.recordBlocked(pCtx, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
 	}
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
 	if err != nil {
@@ -105,7 +113,7 @@ func (p *DataPipeline) ExecuteSpeech(ctx context.Context, pCtx *PipelineContext,
 			p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
 			latencyMs := time.Since(start).Milliseconds()
 			p.emitUsageEvent(&usage.UsageEvent{
-				RequestID: pCtx.RequestID, OrgID: pCtx.OrgID, APIKeyID: pCtx.APIKeyID, AppID: pCtx.AppID,
+				RequestID: pCtx.RequestID, OrgID: pCtx.OrgID, APIKeyID: pCtx.APIKeyID, AppID: pCtx.AppID, UserID: pCtx.UserID,
 				ProviderID: &target.ProviderID, ModelID: &target.ModelID,
 				UsageAvailable: false, LatencyMs: &latencyMs, Status: "success", Currency: "USD",
 				Metadata: map[string]any{"media": "speech"}, CreatedAt: time.Now(),
@@ -132,6 +140,10 @@ func (p *DataPipeline) ExecuteTranscription(ctx context.Context, pCtx *PipelineC
 	}
 	if req == nil || req.Model == "" {
 		return nil, normalize.ErrMissingModel
+	}
+	if err := p.checkGovernance(pCtx, req.Model); err != nil {
+		p.recordBlocked(pCtx, req.Model, err, time.Since(start).Milliseconds())
+		return nil, err
 	}
 	route, err := p.resolveRoute(ctx, pCtx, req.Model)
 	if err != nil {
@@ -161,7 +173,7 @@ func (p *DataPipeline) ExecuteTranscription(ctx context.Context, pCtx *PipelineC
 			p.metrics.RecordRequest(prov.Name(), req.Model, "200", "none")
 			latencyMs := time.Since(start).Milliseconds()
 			p.emitUsageEvent(&usage.UsageEvent{
-				RequestID: pCtx.RequestID, OrgID: pCtx.OrgID, APIKeyID: pCtx.APIKeyID, AppID: pCtx.AppID,
+				RequestID: pCtx.RequestID, OrgID: pCtx.OrgID, APIKeyID: pCtx.APIKeyID, AppID: pCtx.AppID, UserID: pCtx.UserID,
 				ProviderID: &target.ProviderID, ModelID: &target.ModelID,
 				UsageAvailable: false, LatencyMs: &latencyMs, Status: "success", Currency: "USD",
 				Metadata: map[string]any{"media": "transcription"}, CreatedAt: time.Now(),

@@ -1,9 +1,12 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
     api,
+    getErrorMessage,
+    ModelEntity,
     RoutingRule,
+    RoutingStrategy,
     Provider,
     RouteTarget,
     ProviderTemplate,
@@ -12,9 +15,7 @@ import {
     Plus,
     GitFork,
     Trash2,
-    ArrowDown,
-    Layers,
-    ShieldCheck,
+    Pencil,
     X,
 } from "lucide-react";
 import { useToast } from "../../components/ui";
@@ -27,18 +28,19 @@ export default function RoutingRulesPage() {
     const [rules, setRules] = useState<RoutingRule[]>([]);
     const [providers, setProviders] = useState<Provider[]>([]);
     const [templates, setTemplates] = useState<ProviderTemplate[]>([]);
+    const [models, setModels] = useState<ModelEntity[]>([]);
     const [loading, setLoading] = useState(true);
     const [showModal, setShowModal] = useState(false);
+    const [editingRule, setEditingRule] = useState<RoutingRule | null>(null);
 
     // Form State
-    const [matchModel, setMatchModel] = useState("deepseek-v4-flash");
-    const [strategy, setStrategy] = useState<
-        "explicit" | "failover" | "weighted" | "round_robin" | "canary"
-    >("failover");
+    const [matchModel, setMatchModel] = useState("deepseek-v4-pro");
+    const [strategy, setStrategy] = useState<RoutingStrategy>("failover");
+    const [ruleStatus, setRuleStatus] = useState<"active" | "disabled">("active");
     const [targets, setTargets] = useState<RouteTarget[]>([
         {
             provider_id: "",
-            model_id: "deepseek-v4-flash",
+            model_id: "deepseek-v4-pro",
             priority: 1,
             weight: 100,
         },
@@ -46,44 +48,67 @@ export default function RoutingRulesPage() {
     const [conditionsText, setConditionsText] = useState<string[]>([""]);
     const [submitting, setSubmitting] = useState(false);
 
-    const loadData = async () => {
+    const modelOptions = useMemo(() => {
+        const set = new Set<string>();
+        for (const m of models) {
+            if (m.provider_model_id) set.add(m.provider_model_id);
+        }
+        for (const tmpl of templates) {
+            for (const s of tmpl.suggested_models || []) {
+                set.add(s);
+            }
+        }
+        if (set.size === 0) {
+            set.add("gpt-5.2");
+            set.add("claude-sonnet-5.5");
+            set.add("deepseek-v4-pro");
+        }
+        return Array.from(set);
+    }, [models, templates]);
+
+    const loadData = useCallback(async () => {
         setLoading(true);
         try {
-            const [rRes, pRes, tmplRes] = await Promise.all([
+            const [rRes, pRes, tmplRes, mRes] = await Promise.all([
                 api.getRoutingRules(),
                 api.getProviders(),
                 api.getProviderTemplates().catch(() => []),
+                api.getModels().catch(() => []),
             ]);
             setRules(rRes);
             setProviders(pRes);
             setTemplates(tmplRes);
-            if (pRes.length > 0 && !targets[0].provider_id) {
+            setModels(mRes);
+            if (pRes.length > 0) {
                 const p = pRes[0];
-                const tmpl = tmplRes.find((t) => t.type === p.type);
+                const tmpl = tmplRes.find((tm) => tm.type === p.type);
                 const defaultMId =
-                    tmpl && tmpl.models && tmpl.models.length > 0
-                        ? tmpl.models[0].model_id
-                        : "deepseek-v4-flash";
-                setTargets([
-                    {
-                        provider_id: p.id,
-                        model_id: defaultMId,
-                        priority: 1,
-                        weight: 100,
-                    },
-                ]);
-                setConditionsText([""]);
+                    mRes[0]?.provider_model_id ||
+                    tmpl?.models?.[0]?.model_id ||
+                    "deepseek-v4-pro";
+                setTargets((prev) =>
+                    prev[0]?.provider_id
+                        ? prev
+                        : [
+                              {
+                                  provider_id: p.id,
+                                  model_id: defaultMId,
+                                  priority: 1,
+                                  weight: 100,
+                              },
+                          ],
+                );
             }
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error(err);
         } finally {
             setLoading(false);
         }
-    };
+    }, []);
 
     useEffect(() => {
-        loadData();
-    }, []);
+        void loadData();
+    }, [loadData]);
 
     const addTargetRow = () => {
         const nextPriority = targets.length + 1;
@@ -112,16 +137,44 @@ export default function RoutingRulesPage() {
     const updateTargetField = (
         index: number,
         field: keyof RouteTarget,
-        val: any,
+        val: string | number,
     ) => {
         const newTargets = [...targets];
         newTargets[index] = { ...newTargets[index], [field]: val };
         setTargets(newTargets);
     };
 
+    const openCreateModal = () => {
+        setEditingRule(null);
+        const defaultM = modelOptions[0] || "deepseek-v4-pro";
+        setMatchModel(defaultM);
+        setStrategy("failover");
+        setRuleStatus("active");
+        const pId = providers[0]?.id || "";
+        setTargets([{ provider_id: pId, model_id: defaultM, priority: 1, weight: 100 }]);
+        setConditionsText([""]);
+        setShowModal(true);
+    };
+
+    const openEditModal = (rule: RoutingRule) => {
+        setEditingRule(rule);
+        setMatchModel(rule.match_model);
+        setStrategy(rule.strategy);
+        setRuleStatus(rule.status === "disabled" ? "disabled" : "active");
+        setTargets(rule.targets.map((tgt) => ({ ...tgt })));
+        setConditionsText(
+            rule.targets.map((tgt) =>
+                tgt.conditions && Object.keys(tgt.conditions).length > 0
+                    ? JSON.stringify(tgt.conditions)
+                    : "",
+            ),
+        );
+        setShowModal(true);
+    };
+
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!matchModel || targets.some((t) => !t.provider_id || !t.model_id)) {
+        if (!matchModel || targets.some((tgt) => !tgt.provider_id || !tgt.model_id)) {
             toast.error(
                 t("routing.fillRequired"),
             );
@@ -130,7 +183,7 @@ export default function RoutingRulesPage() {
 
         setSubmitting(true);
         try {
-            const parsedTargets = targets.map((t, i) => {
+            const parsedTargets = targets.map((tgt, i) => {
                 const raw = (conditionsText[i] || "").trim();
                 let conditions: Record<string, string> | undefined;
                 if (raw) {
@@ -140,24 +193,34 @@ export default function RoutingRulesPage() {
                         typeof parsed === "object" &&
                         !Array.isArray(parsed)
                     ) {
-                        conditions = parsed;
+                        conditions = parsed as Record<string, string>;
                     }
                 }
-                return { ...t, conditions };
+                return { ...tgt, conditions };
             });
-            await api.createRoutingRule({
-                match_model: matchModel,
-                strategy,
-                targets: parsedTargets,
-            });
+            if (editingRule) {
+                await api.updateRoutingRule(editingRule.id, {
+                    organization_id: editingRule.organization_id,
+                    match_model: matchModel,
+                    strategy,
+                    status: ruleStatus,
+                    targets: parsedTargets,
+                });
+            } else {
+                await api.createRoutingRule({
+                    match_model: matchModel,
+                    strategy,
+                    targets: parsedTargets,
+                });
+            }
+            setEditingRule(null);
             setShowModal(false);
             setConditionsText([""]);
-            loadData();
+            void loadData();
             toast.success(t("common.saved"));
-        } catch (err: any) {
+        } catch (err: unknown) {
             toast.error(
-                err.message ||
-                    t("routing.createFailed"),
+                getErrorMessage(err, t("routing.createFailed")),
             );
         } finally {
             setSubmitting(false);
@@ -173,11 +236,11 @@ export default function RoutingRulesPage() {
             return;
         api.deleteRoutingRule(id)
             .then(() => {
-                loadData();
+                void loadData();
                 toast.success(t("common.deleted"));
             })
-            .catch((err: any) => {
-                toast.error(err.message || t("common.deleteFailed"));
+            .catch((err: unknown) => {
+                toast.error(getErrorMessage(err, t("common.deleteFailed")));
             });
     };
 
@@ -193,7 +256,7 @@ export default function RoutingRulesPage() {
                 subtitle={t("routing.subtitle")}
                 action={
                     <button
-                        onClick={() => setShowModal(true)}
+                        onClick={openCreateModal}
                         className="btn btn-primary"
                     >
                         <Plus style={{ width: "16px", height: "16px" }} />
@@ -320,6 +383,21 @@ export default function RoutingRulesPage() {
                                     >
                                         {rule.status}
                                     </span>
+                                    <button
+                                        onClick={() => openEditModal(rule)}
+                                        className="btn btn-secondary"
+                                        style={{
+                                            padding: "0.3rem 0.6rem",
+                                            fontSize: "0.75rem",
+                                        }}
+                                    >
+                                        <Pencil
+                                            style={{
+                                                width: "14px",
+                                                height: "14px",
+                                            }}
+                                        />
+                                    </button>
                                     <button
                                         onClick={() =>
                                             handleDelete(
@@ -478,7 +556,7 @@ export default function RoutingRulesPage() {
                             }}
                         >
                             <h3 style={{ fontSize: "1.1rem", fontWeight: 600 }}>
-                                {t("routing.createModalTitle")}
+                                {editingRule ? t("routing.editRule") : t("routing.createModalTitle")}
                             </h3>
                             <button
                                 onClick={() => setShowModal(false)}
@@ -503,18 +581,7 @@ export default function RoutingRulesPage() {
                                         className="form-select"
                                         style={{ flex: 1 }}
                                         value={
-                                            [
-                                                "deepseek-v4-flash",
-                                                "deepseek-v4-pro",
-                                                "gpt-5.5",
-                                                "gpt-4o",
-                                                "gpt-4o-mini",
-                                                "claude-sonnet-5",
-                                                "gemini-3.5-flash",
-                                                "kimi-k3",
-                                                "zai-org/glm-5.2",
-                                                "qwen3.7-max",
-                                            ].includes(matchModel)
+                                            modelOptions.includes(matchModel)
                                                 ? matchModel
                                                 : "custom"
                                         }
@@ -523,37 +590,11 @@ export default function RoutingRulesPage() {
                                                 setMatchModel(e.target.value);
                                         }}
                                     >
-                                        <option value="deepseek-v4-flash">
-                                            deepseek-v4-flash (DeepSeek V4
-                                            Flash)
-                                        </option>
-                                        <option value="deepseek-v4-pro">
-                                            deepseek-v4-pro (DeepSeek V4 Pro)
-                                        </option>
-                                        <option value="gpt-5.5">
-                                            gpt-5.5 (OpenAI Flagship)
-                                        </option>
-                                        <option value="gpt-4o">
-                                            gpt-4o (OpenAI)
-                                        </option>
-                                        <option value="gpt-4o-mini">
-                                            gpt-4o-mini (OpenAI)
-                                        </option>
-                                        <option value="claude-sonnet-5">
-                                            claude-sonnet-5 (Claude)
-                                        </option>
-                                        <option value="gemini-3.5-flash">
-                                            gemini-3.5-flash (Gemini)
-                                        </option>
-                                        <option value="kimi-k3">
-                                            kimi-k3 (Kimi)
-                                        </option>
-                                        <option value="zai-org/glm-5.2">
-                                            zai-org/glm-5.2 (GLM 5.2)
-                                        </option>
-                                        <option value="qwen3.7-max">
-                                            qwen3.7-max (Qwen)
-                                        </option>
+                                        {modelOptions.map((mId) => (
+                                            <option key={mId} value={mId}>
+                                                {mId}
+                                            </option>
+                                        ))}
                                         <option value="custom">
                                             {t("models.form.customOption")}
                                         </option>
@@ -578,8 +619,8 @@ export default function RoutingRulesPage() {
                                 <select
                                     className="form-select"
                                     value={strategy}
-                                    onChange={(e: any) =>
-                                        setStrategy(e.target.value)
+                                    onChange={(e) =>
+                                        setStrategy(e.target.value as RoutingStrategy)
                                     }
                                 >
                                     <option value="failover">{t("routing.strategyFailover")}</option>
@@ -587,8 +628,25 @@ export default function RoutingRulesPage() {
                                     <option value="weighted">{t("routing.strategyWeighted")}</option>
                                     <option value="round_robin">{t("routing.strategyRoundRobin")}</option>
                                     <option value="canary">{t("routing.strategyCanary")}</option>
+                                    <option value="least_latency">{t("routing.strategyLeastLatency")}</option>
                                 </select>
                             </div>
+
+                            {editingRule && (
+                                <div className="form-group">
+                                    <label className="form-label">{t("routing.statusLabel")}</label>
+                                    <select
+                                        className="form-select"
+                                        value={ruleStatus}
+                                        onChange={(e) =>
+                                            setRuleStatus(e.target.value as "active" | "disabled")
+                                        }
+                                    >
+                                        <option value="active">active</option>
+                                        <option value="disabled">disabled</option>
+                                    </select>
+                                </div>
+                            )}
 
                             {/* Target List Editor */}
                             <div

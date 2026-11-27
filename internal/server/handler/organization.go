@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	domainOrg "github.com/betta-labs/bettagate/internal/domain/organization"
+	gwMiddleware "github.com/betta-labs/bettagate/internal/gateway/middleware"
 	"github.com/betta-labs/bettagate/internal/gateway/normalize"
 	"github.com/betta-labs/bettagate/internal/repository/postgres"
 	"github.com/go-chi/chi/v5"
@@ -26,6 +27,10 @@ type upsertOrganizationRequest struct {
 }
 
 func (h *OrganizationHandler) Create(w http.ResponseWriter, r *http.Request) {
+	if _, all := gwMiddleware.AdminOrgAccess(r.Context()); !all {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error", "platform admin role required to create organizations", "forbidden")
+		return
+	}
 	var req upsertOrganizationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
@@ -58,6 +63,16 @@ func (h *OrganizationHandler) List(w http.ResponseWriter, r *http.Request) {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
 		return
 	}
+	_, all := adminOrgScope(r)
+	if !all {
+		filtered := make([]*domainOrg.Organization, 0, len(orgs))
+		for _, o := range orgs {
+			if gwMiddleware.OrgAllowed(r.Context(), o.ID) {
+				filtered = append(filtered, o)
+			}
+		}
+		orgs = filtered
+	}
 	if orgs == nil {
 		orgs = []*domainOrg.Organization{}
 	}
@@ -70,6 +85,10 @@ func (h *OrganizationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
+	if !gwMiddleware.OrgAllowed(r.Context(), id) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error", "you do not have access to this organization", "forbidden")
+		return
+	}
 	org, err := h.repo.GetByID(r.Context(), id)
 	if err != nil {
 		normalize.WriteError(w, r, http.StatusInternalServerError, "server_error", err.Error(), "query_failed")
@@ -83,11 +102,15 @@ func (h *OrganizationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OrganizationHandler) Update(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if !gwMiddleware.OrgCanWrite(r.Context(), id) {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error", "org admin role required for this operation", "forbidden")
+		return
+	}
 	if h.repo == nil {
 		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "organization repository unavailable", "unavailable")
 		return
 	}
-	id := chi.URLParam(r, "id")
 	var req upsertOrganizationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		normalize.WriteError(w, r, http.StatusBadRequest, "invalid_request_error", "invalid JSON body", "invalid_json")
@@ -103,6 +126,10 @@ func (h *OrganizationHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OrganizationHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if _, all := gwMiddleware.AdminOrgAccess(r.Context()); !all {
+		normalize.WriteError(w, r, http.StatusForbidden, "auth_error", "platform admin role required to delete organizations", "forbidden")
+		return
+	}
 	if h.repo == nil {
 		normalize.WriteError(w, r, http.StatusServiceUnavailable, "server_error", "organization repository unavailable", "unavailable")
 		return

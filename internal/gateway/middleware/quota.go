@@ -19,17 +19,18 @@ type QuotaLevel struct {
 type QuotaSnapshot struct {
 	Key       *QuotaLevel
 	App       *QuotaLevel
+	Project   *QuotaLevel
 	Org       *QuotaLevel
 	SoftRatio float64
 }
 
 // QuotaGetter resolves the monthly budget snapshot for a request. Returning a
 // nil snapshot disables quota enforcement for that request.
-type QuotaGetter func(ctx context.Context, keyID, appID, orgID string) (*QuotaSnapshot, error)
+type QuotaGetter func(ctx context.Context, keyID, appID, projectID, orgID string) (*QuotaSnapshot, error)
 
 // QuotaMiddleware enforces enterprise Monthly Budget Quotas with Soft (80%)
 // warning and Hard (100%) block limits. Checks run at API-key level, then
-// application, then organization — the first exceeded dimension blocks.
+// application, then project, then organization — the first exceeded dimension blocks.
 func QuotaMiddleware(getter QuotaGetter) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +47,8 @@ func QuotaMiddleware(getter QuotaGetter) func(http.Handler) http.Handler {
 
 			keyID := APIKeyIDFromContext(r.Context())
 			appID := AppIDFromContext(r.Context())
-			snapshot, err := getter(r.Context(), keyID, appID, orgID)
+			projectID := ProjectIDFromContext(r.Context())
+			snapshot, err := getter(r.Context(), keyID, appID, projectID, orgID)
 			if err != nil || snapshot == nil {
 				next.ServeHTTP(w, r)
 				return
@@ -63,6 +65,7 @@ func QuotaMiddleware(getter QuotaGetter) func(http.Handler) http.Handler {
 			}{
 				{"api_key", snapshot.Key},
 				{"application", snapshot.App},
+				{"project", snapshot.Project},
 				{"organization", snapshot.Org},
 			}
 
@@ -71,6 +74,7 @@ func QuotaMiddleware(getter QuotaGetter) func(http.Handler) http.Handler {
 					continue
 				}
 				if item.level.Spend >= item.level.Budget {
+					notifyBlockObserver(r, "budget_exceeded")
 					normalize.WriteError(w, r, http.StatusTooManyRequests, "rate_limit_error",
 						fmt.Sprintf("monthly budget quota of $%.2f exceeded at %s level (current spend: $%.2f)",
 							item.level.Budget, item.name, item.level.Spend),

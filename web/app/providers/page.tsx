@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { api, Provider, ProviderTemplate } from "../../lib/api";
+import { api, getErrorMessage, Provider, ProviderTemplate } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import {
     Plus,
@@ -10,6 +10,7 @@ import {
     Key,
     Lock,
     Pencil,
+    RefreshCw,
 } from "lucide-react";
 import {
     PageHeader,
@@ -41,6 +42,7 @@ export default function ProvidersPage() {
     const [apiKey, setApiKey] = useState("");
     const [status, setStatus] = useState("active");
     const [selectedModels, setSelectedModels] = useState<string[]>([]);
+    const [outboundProxy, setOutboundProxy] = useState("");
     const [metadataText, setMetadataText] = useState("");
     const [submitting, setSubmitting] = useState(false);
 
@@ -49,7 +51,7 @@ export default function ProvidersPage() {
         try {
             const data = await api.getProviders();
             setProviders(data);
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error(err);
         } finally {
             setLoading(false);
@@ -81,7 +83,8 @@ export default function ProvidersPage() {
         api.getProviderTemplates()
             .then((tmpls) => {
                 setTemplates(tmpls);
-                updateModelsForType("openai", tmpls);
+                const openaiTmpl = tmpls.find((t) => t.type === "openai");
+                setSelectedModels(openaiTmpl?.suggested_models ? [...openaiTmpl.suggested_models] : []);
             })
             .catch(() => setTemplates([]));
     }, []);
@@ -106,6 +109,7 @@ export default function ProvidersPage() {
         setBaseUrl("https://api.openai.com/v1");
         setApiKey("");
         setStatus("active");
+        setOutboundProxy("");
         setMetadataText("");
         updateModelsForType("openai");
         setShowModal(true);
@@ -118,6 +122,11 @@ export default function ProvidersPage() {
         setBaseUrl(p.base_url);
         setApiKey("");
         setStatus(p.status);
+        const proxyVal =
+            p.metadata && typeof p.metadata.outbound_proxy === "string"
+                ? p.metadata.outbound_proxy
+                : "";
+        setOutboundProxy(proxyVal);
         setMetadataText(p.metadata ? JSON.stringify(p.metadata, null, 2) : "");
         updateModelsForType(p.type);
         setShowModal(true);
@@ -136,11 +145,11 @@ export default function ProvidersPage() {
             return;
         }
 
-        let parsedMetadata: Record<string, any> | undefined = undefined;
+        let parsedMetadata: Record<string, unknown> | undefined = undefined;
         if (metadataText.trim()) {
             try {
                 parsedMetadata = JSON.parse(metadataText);
-            } catch (err) {
+            } catch {
                 toast.error("JSON error in metadata formatting");
                 return;
             }
@@ -153,12 +162,25 @@ export default function ProvidersPage() {
                 return;
             }
         }
+        const trimmedProxy = outboundProxy.trim();
+        if (trimmedProxy) {
+            parsedMetadata = { ...(parsedMetadata || {}), outbound_proxy: trimmedProxy };
+        } else if (parsedMetadata && "outbound_proxy" in parsedMetadata) {
+            const rest = { ...parsedMetadata };
+            delete rest.outbound_proxy;
+            parsedMetadata = Object.keys(rest).length > 0 ? rest : undefined;
+        }
 
         setSubmitting(true);
         try {
-            let savedProviderID = "";
             if (editingProvider) {
-                const payload: any = {
+                const payload: {
+                    name: string;
+                    base_url: string;
+                    status: string;
+                    metadata?: Record<string, unknown>;
+                    api_key?: string;
+                } = {
                     name,
                     base_url: baseUrl,
                     status,
@@ -167,13 +189,12 @@ export default function ProvidersPage() {
                 if (apiKey.trim()) {
                     payload.api_key = apiKey;
                 }
-                const updated = await api.updateProvider(
+                await api.updateProvider(
                     editingProvider.id,
                     payload,
                 );
-                savedProviderID = updated.id;
             } else {
-                const created = await api.createProvider({
+                await api.createProvider({
                     name,
                     type,
                     base_url: baseUrl,
@@ -181,14 +202,13 @@ export default function ProvidersPage() {
                     metadata: parsedMetadata,
                     selected_models: selectedModels,
                 });
-                savedProviderID = created.id;
             }
 
             setShowModal(false);
             fetchProviders();
             toast.success("Saved successfully");
-        } catch (err: any) {
-            toast.error(err.message || t("providers.error.saveFailed"));
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err, t("providers.error.saveFailed")));
         } finally {
             setSubmitting(false);
         }
@@ -206,9 +226,27 @@ export default function ProvidersPage() {
                 fetchProviders();
                 toast.success("Deleted successfully");
             })
-            .catch((err: any) => {
-                toast.error(err.message || "Delete failed");
+            .catch((err: unknown) => {
+                toast.error(getErrorMessage(err, "Delete failed"));
             });
+    };
+
+    const [syncingId, setSyncingId] = useState<string | null>(null);
+    const handleQuickSyncModels = async (p: Provider) => {
+        setSyncingId(p.id);
+        try {
+            const res = await api.syncProviderModels(p.id, undefined, true);
+            const count = res.imported?.length || 0;
+            toast.success(
+                count > 0
+                    ? `Synced ${count} new model(s) from ${p.name} (${res.source})`
+                    : `All models from ${p.name} are already registered (${res.source})`,
+            );
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err, "Model sync failed"));
+        } finally {
+            setSyncingId(null);
+        }
     };
 
     const filteredProviders = providers.filter((p) => {
@@ -453,6 +491,23 @@ export default function ProvidersPage() {
                                         <Button
                                             variant="ghost"
                                             icon={
+                                                <RefreshCw
+                                                    style={{
+                                                        width: "14px",
+                                                        height: "14px",
+                                                    }}
+                                                />
+                                            }
+                                            loading={syncingId === p.id}
+                                            onClick={() =>
+                                                void handleQuickSyncModels(p)
+                                            }
+                                        >
+                                            {t("models.discover")}
+                                        </Button>
+                                        <Button
+                                            variant="ghost"
+                                            icon={
                                                 <Pencil
                                                     style={{
                                                         width: "14px",
@@ -627,14 +682,28 @@ export default function ProvidersPage() {
                                     Anthropic Claude
                                 </option>
                                 <option value="gemini">Google Gemini</option>
+                                <option value="vertexai">Google Vertex AI</option>
                                 <option value="kimi">Moonshot / Kimi</option>
                                 <option value="zhipu">Zhipu GLM</option>
                                 <option value="qwen">
                                     Aliyun DashScope Qwen
                                 </option>
+                                <option value="volcengine">
+                                    Volcengine Doubao (Ark)
+                                </option>
+                                <option value="mistral">Mistral AI</option>
+                                <option value="cohere">Cohere</option>
+                                <option value="ollama">Ollama Local</option>
+                                <option value="openai-compatible">
+                                    OpenAI Compatible (xAI / vLLM / SiliconFlow)
+                                </option>
                                 <option value="azure">Azure OpenAI</option>
                                 <option value="bedrock">AWS Bedrock</option>
                                 <option value="qianfan">Baidu Qianfan</option>
+                                <option value="bailian">Alibaba Bailian</option>
+                                <option value="yi">01.AI (Yi)</option>
+                                <option value="baichuan">Baichuan</option>
+                                <option value="hunyuan">Tencent Hunyuan</option>
                             </select>
                         </div>
                     </div>
@@ -693,6 +762,37 @@ export default function ProvidersPage() {
                                     ? "Leave blank to keep existing encrypted key"
                                     : "sk-..."
                             }
+                        />
+                    </div>
+
+                    <div>
+                        <label
+                            style={{
+                                fontSize: "0.8rem",
+                                fontWeight: 600,
+                                color: "var(--muted-foreground)",
+                                display: "block",
+                                marginBottom: "0.3rem",
+                            }}
+                        >
+                            {t("providers.form.outboundProxy")}
+                            <span
+                                style={{
+                                    fontSize: "0.75rem",
+                                    fontWeight: 400,
+                                    color: "var(--muted-foreground)",
+                                    marginLeft: "0.4rem",
+                                }}
+                            >
+                                ({t("providers.form.outboundProxyHint")})
+                            </span>
+                        </label>
+                        <input
+                            type="text"
+                            className="input"
+                            value={outboundProxy}
+                            onChange={(e) => setOutboundProxy(e.target.value)}
+                            placeholder="http://proxy.corp:8080 or socks5://127.0.0.1:1080"
                         />
                     </div>
 

@@ -12,6 +12,11 @@ type Selector interface {
 	SelectTarget(targets []RouteTarget, breakers *CircuitBreakerRegistry) (*RouteTarget, error)
 }
 
+type LatencyAwareSelector interface {
+	Selector
+	SetLatencyRegistry(registry *LatencyRegistry)
+}
+
 // PrioritySelector selects the highest priority available target (targets are pre-sorted by Priority ASC).
 type PrioritySelector struct{}
 
@@ -21,6 +26,9 @@ func (s *PrioritySelector) SelectTarget(targets []RouteTarget, breakers *Circuit
 	}
 
 	for i := range targets {
+		if targets[i].Status == "disabled" {
+			continue
+		}
 		if breakers == nil || breakers.Get(targets[i].ProviderID).IsAvailable() {
 			return &targets[i], nil
 		}
@@ -61,6 +69,9 @@ func (s *SmoothWeightedSelector) SelectTarget(targets []RouteTarget, breakers *C
 	totalWeight := 0
 
 	for _, t := range targets {
+		if t.Status == "disabled" {
+			continue
+		}
 		if breakers != nil && !breakers.Get(t.ProviderID).IsAvailable() {
 			continue
 		}
@@ -132,6 +143,9 @@ func (s *CanaryWeightedSelector) SelectTarget(targets []RouteTarget, breakers *C
 	totalWeight := 0
 
 	for _, t := range targets {
+		if t.Status == "disabled" {
+			continue
+		}
 		if breakers != nil && !breakers.Get(t.ProviderID).IsAvailable() {
 			continue
 		}
@@ -168,4 +182,47 @@ func (s *CanaryWeightedSelector) SelectTarget(targets []RouteTarget, breakers *C
 
 	res := available[0]
 	return &res, nil
+}
+
+// LeastLatencySelector selects the target with the lowest estimated latency among available targets.
+type LeastLatencySelector struct {
+	latencies *LatencyRegistry
+}
+
+func (s *LeastLatencySelector) SetLatencyRegistry(registry *LatencyRegistry) {
+	s.latencies = registry
+}
+
+func (s *LeastLatencySelector) SelectTarget(targets []RouteTarget, breakers *CircuitBreakerRegistry) (*RouteTarget, error) {
+	if len(targets) == 0 {
+		return nil, normalize.ErrNoHealthyUpstream
+	}
+
+	var best *RouteTarget
+	var minLatency time.Duration
+
+	for i := range targets {
+		if targets[i].Status == "disabled" {
+			continue
+		}
+		if breakers != nil && !breakers.Get(targets[i].ProviderID).IsAvailable() {
+			continue
+		}
+
+		latency := time.Duration(0)
+		if s.latencies != nil {
+			latency = s.latencies.GetLatency(targets[i].ProviderID)
+		}
+
+		if best == nil || latency < minLatency {
+			best = &targets[i]
+			minLatency = latency
+		}
+	}
+
+	if best == nil {
+		return nil, normalize.ErrNoHealthyUpstream
+	}
+
+	return best, nil
 }

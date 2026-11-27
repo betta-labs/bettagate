@@ -1,13 +1,19 @@
 package main
 
 import (
+	"context"
 	"log"
+	"os"
 
 	"github.com/betta-labs/bettagate/internal/app"
 	"github.com/betta-labs/bettagate/internal/config"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "doctor" {
+		os.Exit(runDoctor(context.Background(), os.Args[2:], os.Stdout))
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)

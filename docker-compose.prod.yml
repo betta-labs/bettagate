@@ -1,0 +1,102 @@
+services:
+  bettagate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: bettagate-server
+    restart: always
+    environment:
+      - BG_ENV=production
+      - BG_GATEWAY_ADDR=:8080
+      - BG_ADMIN_ADDR=:8081
+      - BG_DATABASE_URL=postgres://bettagate:bettagate_prod_secret@postgres:5432/bettagate?sslmode=disable
+      - BG_REDIS_URL=redis://redis:6379/0
+      - BG_LOG_LEVEL=info
+      - BG_LOG_DEV=false
+      - BG_SECURITY_MASTER_SECRET=${BG_SECURITY_MASTER_SECRET:-bettagate-prod-master-key-32b-secure!}
+      - BG_ADMIN_TOKEN=${BG_ADMIN_TOKEN:-bettagate-bootstrap-admin-token}
+      - BG_WEB_URL=http://localhost:3000
+    ports:
+      - "8080:8080" # Data Plane (OpenAI-compatible API)
+      - "8081:8081" # Control Plane & Management API
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bettagate-net
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: bettagate-web
+    restart: always
+    environment:
+      - NEXT_PUBLIC_GATEWAY_URL=http://localhost:8080
+      - NEXT_PUBLIC_ADMIN_API=http://localhost:8081/api/v1
+    ports:
+      - "3000:3000" # Web Console ("Paper & Ink" UI)
+    depends_on:
+      - bettagate
+    networks:
+      - bettagate-net
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: bettagate-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: bettagate
+      POSTGRES_PASSWORD: bettagate_prod_secret
+      POSTGRES_DB: bettagate
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Schema migrations (*.up.sql only) are applied automatically by bettagate at startup;
+      # never mount raw ./migrations (which contains *.down.sql) into /docker-entrypoint-initdb.d.
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bettagate"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - bettagate-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: bettagate-redis
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - bettagate-net
+
+  prometheus:
+    image: prom/prometheus:v2.50.1
+    container_name: bettagate-prometheus
+    restart: always
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    networks:
+      - bettagate-net
+
+volumes:
+  pgdata:
+  redisdata:
+
+networks:
+  bettagate-net:
+    driver: bridge

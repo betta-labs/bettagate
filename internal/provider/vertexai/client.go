@@ -168,6 +168,19 @@ func (c *Client) ID() string                  { return c.id }
 func (c *Client) Name() string                { return c.name }
 func (c *Client) Type() provider.ProviderType { return provider.ProviderTypeVertexAI }
 
+// Capabilities reports the feature set declared in docs/CAPABILITY-MATRIX.md
+// for Vertex AI (Chat/Stream/Tools/Vision/JSONMode/Embeddings).
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:       true,
+		Stream:     true,
+		Tools:      true,
+		Vision:     true,
+		JSONMode:   true,
+		Embeddings: true,
+	}
+}
+
 func (c *Client) modelURL(model, action string) string {
 	return fmt.Sprintf("%s/v1beta1/projects/%s/locations/%s/publishers/google/models/%s:%s",
 		c.baseURL, c.project, c.region, model, action)
@@ -580,3 +593,7 @@ func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest)
 }
 
 var _ provider.Provider = (*Client)(nil)
+
+func (c *Client) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	return nil, fmt.Errorf("vertexai: rerank not supported")
+}

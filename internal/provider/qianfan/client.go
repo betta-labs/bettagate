@@ -259,6 +259,17 @@ func (c *Client) ChatStream(ctx context.Context, req *provider.ChatRequest) (<-c
 	return outChan, nil
 }
 
+func (c *Client) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Chat:   true,
+		Stream: true,
+	}
+}
+
 func (c *Client) Embeddings(ctx context.Context, req *provider.EmbeddingRequest) (*provider.EmbeddingResponse, error) {
 	return nil, fmt.Errorf("qianfan: embeddings API not configured")
+}
+
+func (c *Client) Rerank(ctx context.Context, req *provider.RerankRequest) (*provider.RerankResponse, error) {
+	return nil, fmt.Errorf("qianfan: rerank not supported")
 }

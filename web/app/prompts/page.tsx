@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2, ChevronDown, ChevronUp } from "lucide-react";
-import { api, Prompt, PromptVersion } from "../../lib/api";
+import { api, getErrorMessage, Prompt, PromptVersion } from "../../lib/api";
 import { useI18n } from "../../lib/i18n";
 import { useToast } from "../../components/ui";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -19,20 +19,20 @@ export default function PromptsPage() {
     const [newVersionTemplate, setNewVersionTemplate] = useState("");
     const toast = useToast();
 
-    const load = async () => {
+    const load = useCallback(async () => {
         setLoading(true);
         try {
             setPrompts(await api.getPrompts());
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err));
         } finally {
             setLoading(false);
         }
-    };
+    }, [toast]);
 
     useEffect(() => {
         load();
-    }, []);
+    }, [load]);
 
     const handleCreate = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -55,8 +55,8 @@ export default function PromptsPage() {
             setTemplate("");
             setVariables("");
             load();
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err));
         }
     };
 
@@ -69,8 +69,8 @@ export default function PromptsPage() {
         setNewVersionTemplate("");
         try {
             setVersions(await api.getPromptVersions(id));
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err));
         }
     };
 
@@ -82,8 +82,8 @@ export default function PromptsPage() {
             setNewVersionTemplate("");
             setVersions(await api.getPromptVersions(id));
             load();
-        } catch (err: any) {
-            toast.error(err.message);
+        } catch (err: unknown) {
+            toast.error(getErrorMessage(err));
         }
     };
 
@@ -266,10 +266,12 @@ export default function PromptsPage() {
                                                     );
                                                     load();
                                                 })
-                                                .catch((err: any) =>
+                                                .catch((err: unknown) =>
                                                     toast.error(
-                                                        err.message ||
+                                                        getErrorMessage(
+                                                            err,
                                                             "Delete failed",
+                                                        ),
                                                     ),
                                                 );
                                         }}

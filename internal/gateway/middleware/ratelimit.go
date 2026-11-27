@@ -114,6 +114,7 @@ func RateLimitMiddleware(limiter RateLimiter) func(http.Handler) http.Handler {
 			w.Header().Set("X-RateLimit-Reset-Requests", fmt.Sprintf("%ds", int(resetDuration.Seconds())))
 
 			if !allowed {
+				notifyBlockObserver(r, "rate_limit_exceeded")
 				normalize.WriteGatewayError(w, r, normalize.ErrRateLimitExceeded)
 				return
 			}

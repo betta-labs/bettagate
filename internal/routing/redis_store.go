@@ -1,15 +1,27 @@
 package routing
 
 import (
+	"context"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/betta-labs/bettagate/internal/redisclient"
+	"github.com/redis/go-redis/v9"
 )
 
-// RedisDistributedStore manages distributed rate limits & circuit state in Redis.
+var rpmIncrScript = redis.NewScript(`
+local current = redis.call("INCR", KEYS[1])
+if current == 1 then
+	redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1]))
+end
+return current
+`)
+
+const redisOpTimeout = 200 * time.Millisecond
+
+// RedisDistributedStore manages distributed rate limits, circuit breaker state,
+// provider health markers, and latency samples in Redis via pooled go-redis/v9.
 type RedisDistributedStore struct {
 	client   *redisclient.Client
 	rpmLimit int
@@ -17,12 +29,21 @@ type RedisDistributedStore struct {
 
 var _ CircuitStateStore = (*RedisDistributedStore)(nil)
 var _ HealthStateStore = (*RedisDistributedStore)(nil)
+var _ LatencyStore = (*RedisDistributedStore)(nil)
 
 func NewRedisDistributedStore(redisAddr string, rpmLimit int) *RedisDistributedStore {
+	return NewRedisDistributedStoreWithClient(redisclient.NewClient(redisAddr), rpmLimit)
+}
+
+func NewRedisDistributedStoreWithClient(client *redisclient.Client, rpmLimit int) *RedisDistributedStore {
 	return &RedisDistributedStore{
-		client:   redisclient.NewClient(redisAddr),
+		client:   client,
 		rpmLimit: rpmLimit,
 	}
+}
+
+func (s *RedisDistributedStore) Client() *redisclient.Client {
+	return s.client
 }
 
 func (s *RedisDistributedStore) Limit() int {
@@ -30,32 +51,21 @@ func (s *RedisDistributedStore) Limit() int {
 }
 
 func (s *RedisDistributedStore) Allow(key string) (bool, int, time.Duration) {
-	if s.client == nil {
+	rdb := s.client.Raw()
+	if rdb == nil {
 		return true, s.rpmLimit, 60 * time.Second
 	}
 
 	now := time.Now()
 	minuteKey := fmt.Sprintf("bettagate:ratelimit:rpm:%s:%d", key, now.Unix()/60)
 
-	res, err := s.client.Do("INCR", minuteKey)
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
+	count, err := rpmIncrScript.Run(ctx, rdb, []string{minuteKey}, 120).Int()
 	if err != nil {
-		// Graceful fallback on Redis failure: allow request
+		// Graceful fallback on Redis failure: fail open so gateway stays available
 		return true, s.rpmLimit, 60 * time.Second
-	}
-
-	// Set TTL on key creation
-	lines := strings.Split(res, "\r\n")
-	valStr := ""
-	for _, l := range lines {
-		if strings.HasPrefix(l, ":") {
-			valStr = strings.TrimPrefix(l, ":")
-			break
-		}
-	}
-
-	count, _ := strconv.Atoi(valStr)
-	if count == 1 {
-		_, _ = s.client.Do("EXPIRE", minuteKey, "120")
 	}
 
 	remaining := s.rpmLimit - count
@@ -68,18 +78,23 @@ func (s *RedisDistributedStore) Allow(key string) (bool, int, time.Duration) {
 		resetIn = time.Second
 	}
 
-	allowed := count <= s.rpmLimit
-	return allowed, remaining, resetIn
+	return count <= s.rpmLimit, remaining, resetIn
 }
 
 // SetCircuitCooldown records an upstream provider cooldown in Redis.
 func (s *RedisDistributedStore) SetCircuitCooldown(providerID string, durationSeconds int) error {
-	if s.client == nil {
+	rdb := s.client.Raw()
+	if rdb == nil {
 		return nil
 	}
+	if durationSeconds <= 0 {
+		durationSeconds = 60
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
 	key := fmt.Sprintf("bettagate:circuit:cooldown:%s", providerID)
-	_, err := s.client.Do("SET", key, "open", "EX", strconv.Itoa(durationSeconds))
-	return err
+	return rdb.Set(ctx, key, "open", time.Duration(durationSeconds)*time.Second).Err()
 }
 
 // IsCircuitOpen implements CircuitStateStore: the circuit is open while the
@@ -96,52 +111,107 @@ func (s *RedisDistributedStore) RecordCircuitOpen(providerID string, cooldown ti
 
 // ResetCircuit implements CircuitStateStore by clearing the shared open state.
 func (s *RedisDistributedStore) ResetCircuit(providerID string) {
-	if s.client == nil {
+	rdb := s.client.Raw()
+	if rdb == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
 	key := fmt.Sprintf("bettagate:circuit:cooldown:%s", providerID)
-	_, _ = s.client.Do("DEL", key)
+	_ = rdb.Del(ctx, key).Err()
 }
 
 // IsCircuitInCooldown checks if provider is currently circuit-broken in Redis.
 func (s *RedisDistributedStore) IsCircuitInCooldown(providerID string) bool {
-	if s.client == nil {
+	rdb := s.client.Raw()
+	if rdb == nil {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
 	key := fmt.Sprintf("bettagate:circuit:cooldown:%s", providerID)
-	res, err := s.client.Do("EXISTS", key)
-	if err != nil {
-		return false
-	}
-	return strings.Contains(res, ":1")
+	n, err := rdb.Exists(ctx, key).Result()
+	return err == nil && n > 0
 }
 
 // SetProviderHealth implements HealthStateStore: healthy clears the shared
 // down-marker; unhealthy persists it with a TTL.
 func (s *RedisDistributedStore) SetProviderHealth(providerID string, healthy bool, ttl time.Duration) {
-	if s.client == nil {
+	rdb := s.client.Raw()
+	if rdb == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
 	key := fmt.Sprintf("bettagate:health:%s", providerID)
 	if healthy {
-		_, _ = s.client.Do("DEL", key)
+		_ = rdb.Del(ctx, key).Err()
 		return
 	}
 	if ttl <= 0 {
 		ttl = 30 * time.Second
 	}
-	_, _ = s.client.Do("SET", key, "down", "EX", strconv.Itoa(int(ttl.Seconds())))
+	_ = rdb.Set(ctx, key, "down", ttl).Err()
 }
 
 // IsProviderHealthDown implements HealthStateStore.
 func (s *RedisDistributedStore) IsProviderHealthDown(providerID string) bool {
-	if s.client == nil {
+	rdb := s.client.Raw()
+	if rdb == nil {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
 	key := fmt.Sprintf("bettagate:health:%s", providerID)
-	res, err := s.client.Do("EXISTS", key)
-	if err != nil {
-		return false
+	n, err := rdb.Exists(ctx, key).Result()
+	return err == nil && n > 0
+}
+
+// RecordLatency records a request latency sample for a provider in Redis.
+func (s *RedisDistributedStore) RecordLatency(providerID string, latency time.Duration) {
+	rdb := s.client.Raw()
+	if rdb == nil {
+		return
 	}
-	return strings.Contains(res, ":1")
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
+	key := fmt.Sprintf("bettagate:latency:%s", providerID)
+	pipe := rdb.Pipeline()
+	pipe.LPush(ctx, key, latency.Milliseconds())
+	pipe.LTrim(ctx, key, 0, 9)
+	pipe.Expire(ctx, key, time.Hour)
+	_, _ = pipe.Exec(ctx)
+}
+
+// GetLatencyEMA returns the average recent latency for a provider from Redis.
+func (s *RedisDistributedStore) GetLatencyEMA(providerID string) time.Duration {
+	rdb := s.client.Raw()
+	if rdb == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), redisOpTimeout)
+	defer cancel()
+
+	key := fmt.Sprintf("bettagate:latency:%s", providerID)
+	vals, err := rdb.LRange(ctx, key, 0, -1).Result()
+	if err != nil || len(vals) == 0 {
+		return 0
+	}
+
+	var total, count int64
+	for _, v := range vals {
+		if ms, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+			total += ms
+			count++
+		}
+	}
+	if count == 0 {
+		return 0
+	}
+	return time.Duration(total/count) * time.Millisecond
 }

@@ -165,6 +165,11 @@ func TestRequireAdminMutation(t *testing.T) {
 	if code := run(http.MethodPost, "admin"); code != http.StatusOK {
 		t.Errorf("admin POST: expected 200, got %d", code)
 	}
+	for _, allowedRole := range []string{"team_leader", "member", "user"} {
+		if code := run(http.MethodPost, allowedRole); code != http.StatusOK {
+			t.Errorf("%s POST: expected 200, got %d", allowedRole, code)
+		}
+	}
 	// Unauthenticated (no role in context) must not mutate either.
 	if code := run(http.MethodPut, ""); code != http.StatusForbidden {
 		t.Errorf("unauthenticated PUT: expected 403, got %d", code)
@@ -177,8 +182,11 @@ func TestAdminAuth_OrgMembershipScoping(t *testing.T) {
 	mw := AdminAuthMiddleware(AdminAuthConfig{
 		MasterSecret: secret,
 		OrgLookup: func(_ context.Context, userID string) ([]OrgMembership, error) {
-			if userID == "org-user" {
+			switch userID {
+			case "org-user":
 				return []OrgMembership{{OrgID: "org-a", Role: "admin"}}, nil
+			case "org-admin-user":
+				return []OrgMembership{{OrgID: "org-a", Role: "org_admin"}, {OrgID: "org-c", Role: "member"}}, nil
 			}
 			return nil, nil
 		},
@@ -221,6 +229,16 @@ func TestAdminAuth_OrgMembershipScoping(t *testing.T) {
 	mw.ServeHTTP(rec2, req2)
 	if body := rec2.Body.String(); body != "all" {
 		t.Errorf("admin access mismatch, got %q", body)
+	}
+
+	// org_admin satisfies OrgCanWrite for org-a, whereas member on org-c is read-only.
+	orgAdminCtx := WithAdminOrgAccess(context.Background(), []string{"org-a", "org-c"}, false)
+	orgAdminCtx = WithAdminOrgRoles(orgAdminCtx, map[string]string{"org-a": "org_admin", "org-c": "member"})
+	if !OrgCanWrite(orgAdminCtx, "org-a") {
+		t.Error("expected org_admin on org-a to satisfy OrgCanWrite")
+	}
+	if OrgCanWrite(orgAdminCtx, "org-c") {
+		t.Error("expected member on org-c NOT to satisfy OrgCanWrite")
 	}
 }
 
