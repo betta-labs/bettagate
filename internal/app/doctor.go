@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"context"
@@ -30,7 +30,10 @@ type doctorCheck struct {
 	Detail string      `json:"detail"`
 }
 
-func runDoctor(ctx context.Context, args []string, out io.Writer) int {
+// RunDoctor executes BettaGate configuration, security, Redis, PostgreSQL,
+// schema migration, and provider credential/proxy diagnostics without binding
+// HTTP ports. Returns 0 when healthy (or warnings only) and 1 on failures.
+func RunDoctor(ctx context.Context, args []string, out io.Writer) int {
 	jsonOut := false
 	for _, a := range args {
 		if a == "--json" {

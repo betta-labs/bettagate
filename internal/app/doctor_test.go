@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"bytes"
@@ -41,10 +41,8 @@ func TestRunDoctor_MissingDBURLExitsNonZero(t *testing.T) {
 	t.Setenv("BG_DATABASE_URL", "")
 	t.Setenv("BETTAGATE_DB_URL", "")
 	t.Setenv("DATABASE_URL", "")
-	// Ensure valid default URL fallback? Actually DefaultConfig sets postgres://... which won't connect inside sandbox,
-	// so runDoctor will deterministically return exit 1 without crashing.
 	var buf bytes.Buffer
-	code := runDoctor(context.Background(), []string{"--json"}, &buf)
+	code := RunDoctor(context.Background(), []string{"--json"}, &buf)
 	if code != 1 {
 		t.Fatalf("expected exit 1 when database is unreachable, got %d (%s)", code, buf.String())
 	}

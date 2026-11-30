@@ -11,7 +11,7 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
-		os.Exit(runDoctor(context.Background(), os.Args[2:], os.Stdout))
+		os.Exit(app.RunDoctor(context.Background(), os.Args[2:], os.Stdout))
 	}
 
 	cfg, err := config.Load()
